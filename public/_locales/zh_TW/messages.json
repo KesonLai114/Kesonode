@@ -2883,5 +2883,17 @@
   },
   "opt_update_check_unavailable": {
     "message": "暫時無法取得發佈資訊（儲存庫可能未公開）；使用本機安裝包升級不受影響。"
+  },
+  "opt_direction_label": {
+    "message": "同步方向"
+  },
+  "opt_direction_desc": {
+    "message": "重新選擇以哪台裝置的書籤為準"
+  },
+  "opt_direction_hint": {
+    "message": "已同步過的裝置也能重新作答。點擊後開啟引導頁，在合併、以雲端為準、以本機為基準三項中選擇；作答前不會合併或覆蓋任何書籤。"
+  },
+  "opt_direction_reask": {
+    "message": "重新選擇同步方向"
   }
 }

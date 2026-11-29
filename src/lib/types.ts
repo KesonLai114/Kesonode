@@ -1109,6 +1109,10 @@ export type ExtensionMessage =
   // Which side wins when a device with bookmarks first joins peers that also have some.
   // Asked once, in first-run setup (and there only); the popup links to that screen.
   | { type: "FIRST_SYNC_CHOICE"; payload: { choice: FirstSyncChoice } }
+  // Re-open that same question on a device that has already synced. The automatic
+  // question is once-per-install by design; this is the explicit way back when a
+  // browser's own sync has rewritten the local tree and the user wants the cloud copy.
+  | { type: "ASK_SYNC_DIRECTION" }
   // The group's bookmark baseline: a shared marker naming the device whose tree every
   // other device adopts once. Read for Activity/Settings, set by this browser, or cleared.
   | { type: "GET_BASELINE" }

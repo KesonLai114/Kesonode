@@ -2883,5 +2883,17 @@
   },
   "opt_update_check_unavailable": {
     "message": "Release-Informationen sind derzeit nicht verfügbar (das Repository ist möglicherweise privat). Ein Upgrade aus einem lokalen Paket funktioniert weiterhin."
+  },
+  "opt_direction_label": {
+    "message": "Synchronisierungsrichtung"
+  },
+  "opt_direction_desc": {
+    "message": "Erneut wählen, welche Lesezeichen gelten"
+  },
+  "opt_direction_hint": {
+    "message": "Auch bereits synchronisierte Geräte können erneut wählen. Es öffnet sich die Einrichtung mit den Optionen Zusammenführen, Cloud-Kopie verwenden oder diesen Browser als Basis festlegen. Bis zur Auswahl wird nichts zusammengeführt oder überschrieben."
+  },
+  "opt_direction_reask": {
+    "message": "Synchronisierungsrichtung erneut wählen"
   }
 }

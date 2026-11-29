@@ -2883,5 +2883,17 @@
   },
   "opt_update_check_unavailable": {
     "message": "Ahora mismo no se puede obtener información de versiones (puede que el repositorio sea privado). La actualización con un paquete local sigue funcionando."
+  },
+  "opt_direction_label": {
+    "message": "Dirección de sincronización"
+  },
+  "opt_direction_desc": {
+    "message": "Elegir de nuevo qué marcadores prevalecen"
+  },
+  "opt_direction_hint": {
+    "message": "Los dispositivos ya sincronizados también pueden responder de nuevo. Se abre la configuración para elegir entre combinar, usar la copia de la nube o usar este navegador como base. No se fusiona ni se sobrescribe nada hasta que elijas."
+  },
+  "opt_direction_reask": {
+    "message": "Elegir de nuevo la dirección"
   }
 }

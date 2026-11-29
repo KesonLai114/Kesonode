@@ -401,3 +401,85 @@ describe("first sync chooses a direction before anything is merged", () => {
     expect(await syncCooldownRemaining()).toBeGreaterThan(0);
   });
 });
+
+describe("re-asking the direction on an already-synced device", () => {
+  async function alreadySynced(strategy: "lww" | "prefer-remote" = "lww") {
+    await seedLocal();
+    await putPeer("peer", ["https://peer.example/"]);
+    await setFirstSync({ done: true, choice: "merge" });
+    await setLastUploadChecksum("bookmarks", "already-published");
+    return new SyncEngine({ ...settings(), conflict_strategy: strategy }, () => {});
+  }
+
+  it("reopens the question without touching the tree or publishing", async () => {
+    const e = await alreadySynced();
+
+    const asked = await e.askSyncDirection();
+
+    expect(asked.peer_count).toBe(1);
+    expect((await getFirstSync())?.done).toBe(false);
+    expect((await getFirstSync())?.choice).toBe("merge"); // prior answer kept for the record
+    expect((await getState()).first_sync_pending?.peer_count).toBe(1);
+    expect(h.uploads).toEqual([]);
+    expect(await localUrls()).toEqual(["https://local.example/"]);
+  });
+
+  it("refuses to reopen when there is no peer to choose from", async () => {
+    await seedLocal();
+    await setFirstSync({ done: true, choice: "merge" });
+    const e = engine();
+
+    await expect(e.askSyncDirection()).rejects.toThrow(/no other device/);
+
+    expect((await getFirstSync())?.done).toBe(true);
+    expect((await getState()).first_sync_pending ?? null).toBeNull();
+  });
+
+  it("remote replaces once, removes the stale peer and leaves a baseline a follower can adopt", async () => {
+    const e = await alreadySynced();
+    await e.askSyncDirection();
+
+    await e.chooseFirstSync("remote");
+
+    expect(await localUrls()).toEqual(["https://peer.example/"]);
+    // The old peer file is gone: there is nothing left to fold back in on the next cycle.
+    expect(h.blobs.has("konode_bookmarks_peer.json")).toBe(false);
+    const envelope = JSON.parse(h.blobs.get("konode_baseline.json")!) as {
+      payload: string;
+    };
+    const marker = JSON.parse(envelope.payload) as { device_id: string; checksum: string };
+    expect(marker.device_id).toBe("me");
+    expect(marker.checksum).toBeTruthy();
+    expect((await getFirstSync())?.choice).toBe("remote");
+    expect((await getState()).first_sync_pending).toBeNull();
+
+    await e.sync(undefined, { force: true });
+    expect(await localUrls()).toEqual(["https://peer.example/"]);
+  });
+
+  it("does not re-merge the chosen copy on the answer itself under prefer-remote", async () => {
+    // The field case: flipping the strategy to prefer-remote and answering "use the
+    // remote copy" used to run one more ordinary merge on the same click, which folded
+    // the just-replaced tree back towards the peer and started the swing again.
+    const e = await alreadySynced("prefer-remote");
+    await e.askSyncDirection();
+
+    await e.chooseFirstSync("remote");
+
+    expect(await localUrls()).toEqual(["https://peer.example/"]);
+    expect(h.blobs.has("konode_bookmarks_peer.json")).toBe(false);
+    expect(h.uploads).toEqual(["me"]);
+  });
+
+  it("remote refuses to claim success when a stale peer file could not be removed", async () => {
+    const e = await alreadySynced();
+    await e.askSyncDirection();
+    h.deleteFails = true;
+
+    await expect(e.chooseFirstSync("remote")).rejects.toThrow(/could not be removed/);
+
+    expect((await getFirstSync())?.done).toBe(false);
+    expect((await getState()).first_sync_pending?.peer_count).toBe(1);
+    expect(await localUrls()).toEqual(["https://peer.example/"]); // tree was replaced
+  });
+});

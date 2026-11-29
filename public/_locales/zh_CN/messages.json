@@ -2883,5 +2883,17 @@
   },
   "opt_update_check_unavailable": {
     "message": "暂时无法获取发布信息（仓库可能未公开）；用本地安装包升级不受影响。"
+  },
+  "opt_direction_label": {
+    "message": "同步方向"
+  },
+  "opt_direction_desc": {
+    "message": "重新选择以哪台设备的书签为准"
+  },
+  "opt_direction_hint": {
+    "message": "已同步过的设备也能重新作答。点击后打开引导页，在合并、以云端为准、以本机为基准三项中选择；作答前不会合并或覆盖任何书签。"
+  },
+  "opt_direction_reask": {
+    "message": "重新选择同步方向"
   }
 }

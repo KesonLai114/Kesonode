@@ -3127,5 +3127,17 @@
   },
   "opt_update_check_unavailable": {
     "message": "Release information is unavailable right now (the repository may be private). Upgrading from a local package still works."
+  },
+  "opt_direction_label": {
+    "message": "Sync direction"
+  },
+  "opt_direction_desc": {
+    "message": "Choose again which device's bookmarks win"
+  },
+  "opt_direction_hint": {
+    "message": "Devices that have already synced can answer again. This opens setup, where you pick combine, use the cloud copy, or use this browser as the baseline. Nothing is merged or overwritten until you choose."
+  },
+  "opt_direction_reask": {
+    "message": "Choose sync direction again"
   }
 }

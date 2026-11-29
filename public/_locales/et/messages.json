@@ -83,5 +83,17 @@
         "content": "$1"
       }
     }
+  },
+  "opt_direction_label": {
+    "message": "Sünkroniseerimise suund"
+  },
+  "opt_direction_desc": {
+    "message": "Vali uuesti, millised järjehoidjad kehtivad"
+  },
+  "opt_direction_hint": {
+    "message": "Ka juba sünkroniseeritud seadmed saavad uuesti vastata. Avaneb seadistus, kus saad valida ühendamise, pilvekoopia kasutamise või selle brauseri võrdlusalusena kasutamise. Enne valikut midagi ei ühendata ega kirjutata üle."
+  },
+  "opt_direction_reask": {
+    "message": "Vali suund uuesti"
   }
 }

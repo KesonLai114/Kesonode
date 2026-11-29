@@ -2883,5 +2883,17 @@
   },
   "opt_update_check_unavailable": {
     "message": "A kiadási adatok jelenleg nem elérhetők (lehet, hogy a tároló privát). A helyi csomagból történő frissítés továbbra is működik."
+  },
+  "opt_direction_label": {
+    "message": "Szinkronizálási irány"
+  },
+  "opt_direction_desc": {
+    "message": "Válassza újra, melyik könyvjelző számít"
+  },
+  "opt_direction_hint": {
+    "message": "A már szinkronizált eszközök is újra választhatnak. A beállításban a összevonás, a felhőbeli másolat használata vagy ez a böngésző alapként való beállítása között dönthet. A választásig semmi nem kerül összevonásra vagy felülírásra."
+  },
+  "opt_direction_reask": {
+    "message": "Irány újraválasztása"
   }
 }

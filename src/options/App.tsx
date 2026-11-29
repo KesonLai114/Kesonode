@@ -56,7 +56,7 @@ import {
   Loader2, ExternalLink, User, LogOut, Eye, EyeOff,
   Pencil, Key, Copy, Check, ArrowRight,
   Trash2, RotateCcw, Camera, Mail, Star, Pin, PinOff,
-  Stethoscope, ListChecks, Download, ShieldCheck, FileDown, Undo2,
+  Stethoscope, ListChecks, Download, ShieldCheck, FileDown, Undo2, GitMerge,
 } from "lucide-react";
 import { BookmarkExclusionTree } from "@/lib/ui/bookmark-exclusion-tree";
 import { BookmarkList } from "@/lib/ui/bookmark-list";
@@ -556,6 +556,9 @@ export default function OptionsApp() {
   const [baselineMsg, setBaselineMsg] = useState<string | null>(null);
   const [baselineMsgTone, setBaselineMsgTone] = useState<"ok" | "warn" | "error">("ok");
   const [baselineConfirm, setBaselineConfirm] = useState<"set" | "clear" | null>(null);
+  // Re-opening the one-time direction question from an already-synced device.
+  const [directionBusy, setDirectionBusy] = useState(false);
+  const [directionMsg, setDirectionMsg] = useState<string | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   // Inline rename for one restore point, and the value being typed into it.
@@ -1372,6 +1375,23 @@ export default function OptionsApp() {
       setBaselineBusy(false);
       setBaselineAction(null);
       setBaselineConfirm(null);
+    }
+  };
+
+  // Re-ask which side wins. The worker only sets the pending state — no bookmarks are
+  // touched until the user answers in onboarding — so the only thing this click can do
+  // wrong is fail to open that screen. Say so in place rather than opening a page that
+  // would land on "manage" with no question to answer.
+  const reaskDirection = async () => {
+    setDirectionBusy(true); setDirectionMsg(null);
+    try {
+      const r = await request({ type: "ASK_SYNC_DIRECTION" });
+      if (!r.ok) { setDirectionMsg(r.error); return; }
+      await browser.tabs.create({ url: browser.runtime.getURL("onboarding.html") });
+    } catch (err) {
+      setDirectionMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDirectionBusy(false);
     }
   };
 
@@ -3438,6 +3458,31 @@ export default function OptionsApp() {
                     </div>
                   </div>
                 )}
+              </div>
+
+              <div className="settings-section" id="direction-card">
+                <div className="settings-card-head">
+                  {t("opt_direction_label")}
+                  <span className="head-sub">{t("opt_direction_desc")}</span>
+                </div>
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div className="row-desc">{t("opt_direction_hint")}</div>
+                    {directionMsg && (
+                      <div className="row-desc" role="alert" style={{ color: "var(--danger)" }}>
+                        {directionMsg}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    className="btn-secondary"
+                    disabled={directionBusy}
+                    onClick={() => void reaskDirection()}
+                  >
+                    {directionBusy ? <Loader2 size={12} className="spin" /> : <GitMerge size={12} />}
+                    {t("opt_direction_reask")}
+                  </button>
+                </div>
               </div>
 
               <div className="settings-section">

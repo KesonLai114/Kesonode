@@ -188,5 +188,17 @@
         "content": "$1"
       }
     }
+  },
+  "opt_direction_label": {
+    "message": "同期の方向"
+  },
+  "opt_direction_desc": {
+    "message": "どの端末のブックマークを優先するか再選択"
+  },
+  "opt_direction_hint": {
+    "message": "同期済みの端末でも再度選択できます。設定画面が開き、統合、クラウドのコピーを使用、このブラウザーを基準にする、から選びます。選択するまで結合や上書きは行われません。"
+  },
+  "opt_direction_reask": {
+    "message": "同期の方向を再選択"
   }
 }

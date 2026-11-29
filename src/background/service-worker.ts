@@ -553,6 +553,12 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
       return { type: "OK" };
     }
 
+    case "ASK_SYNC_DIRECTION": {
+      if (!syncEngine) return { type: "ERROR", payload: "Engine not initialized" };
+      await syncEngine.askSyncDirection();
+      return { type: "OK" };
+    }
+
     case "GET_BASELINE": {
       if (!syncEngine) return { type: "ERROR", payload: "Engine not initialized" };
       return { type: "BASELINE", payload: await syncEngine.getBaselineInfo() };

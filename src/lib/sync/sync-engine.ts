@@ -1589,7 +1589,70 @@ export class SyncEngine {
    */
   async chooseFirstSync(choice: FirstSyncChoice, extensionVersion?: string): Promise<void> {
     await this.withMutationLock(() => this.applyFirstSyncChoice(choice, extensionVersion));
-    await this.sync(["bookmarks"], { force: true, mergeBookmarks: choice === "merge" });
+    // The "remote" answer has already published the adopted tree as this device's
+    // baseline and removed the stale peer files (see applyFirstSyncChoice). Running a
+    // normal merge here is exactly what used to fold those files back in on the same
+    // click. "local" publishes in designateBaselineOn too; "merge" is the only answer
+    // that needs this fold.
+    if (choice !== "remote") {
+      await this.sync(["bookmarks"], { force: true, mergeBookmarks: choice === "merge" });
+    }
+  }
+
+  /**
+   * Re-open the direction question on a device that has already synced once.
+   *
+   * The automatic question is deliberately once-per-install: a device that ever
+   * published a packet is treated as having decided. That leaves no way back when a
+   * browser's own sync rewrites this tree and the user wants the newest peer's copy —
+   * which is what the "Use the remote copy" answer is for. This is that way back,
+   * driven by an explicit click in Settings.
+   *
+   * Setting the pending state parks the ordinary sync (both the alarm and the
+   * sync-on-change path skip while it is set), so none of the three answers is taken
+   * against a tree a background cycle is still rewriting. Nothing is merged, deleted
+   * or published here: the three answers in applyFirstSyncChoice do all of that.
+   */
+  async askSyncDirection(): Promise<{ peer_count: number }> {
+    return this.withMutationLock(async () => {
+      const peerCount = await this.withBackend(async (b) => {
+        let names: string[];
+        try {
+          names = (await Promise.all(listPrefixes("bookmarks").map((p) => b.listFiles(p)))).flat();
+        } catch (err) {
+          throw new Error(
+            `Could not list the bookmark files on the storage: ${err instanceof Error ? err.message : err}`,
+          );
+        }
+        const ids = new Set<string>();
+        for (const name of names) {
+          const id = peerDeviceIdFromName(name, "bookmarks");
+          if (id && id !== this.settings.device_id) ids.add(id);
+        }
+        return ids.size;
+      });
+      if (!peerCount) {
+        throw new Error(
+          "There is no other device's bookmark file on the storage yet, so there is nothing to choose between. " +
+          "Sync once with another browser, then try again."
+        );
+      }
+      const prev = await getFirstSync();
+      // Keep the previous choice for the record; only the answered flag is reopened.
+      await setFirstSync({
+        done: false,
+        ...(prev?.choice ? { choice: prev.choice } : {}),
+        ...(prev?.at ? { at: prev.at } : {}),
+      });
+      const pending = await setState({
+        status: "idle",
+        first_sync_pending: { at: new Date().toISOString(), peer_count: peerCount },
+      });
+      this.onStateChange(pending);
+      if (this.settings.notifications_enabled) notifyFirstSync();
+      logger.event("FirstSync", `Direction question reopened on an already-synced device; ${peerCount} peer(s) available`);
+      return { peer_count: peerCount };
+    });
   }
 
   private async applyFirstSyncChoice(choice: FirstSyncChoice, extensionVersion?: string): Promise<void> {
@@ -1696,6 +1759,31 @@ export class SyncEngine {
       await resetBookmarkMergeState({ keepPlacement: true });
       await setState({ pending_conflicts: [] });
       logger.event("FirstSync", "Replaced this device's bookmarks with the newest peer's tree");
+
+      // Replacing the tree alone does not end it. Every other device's file is still on
+      // the storage, carrying the placement/rename records that just fought this tree,
+      // and the next scheduled merge folds them straight back in — the swing the user
+      // sees as "it keeps changing after I chose the remote copy". Publish the adopted
+      // tree as THIS device's baseline and remove the stale peer files, the same way the
+      // "local" answer does. Followers then align once (with their own restore point and
+      // placement logs cleared) and resume ordinary two-way merging from that tree.
+      const designated = await this.withBackend((b) =>
+        this.designateBaselineOn(b, extensionVersion));
+      if (designated.failed > 0) {
+        throw new Error(
+          `${designated.failed} other device file(s) could not be removed from the storage ` +
+          `(${designated.removed} were removed), so the old copies could still be merged back. ` +
+          (designated.rateLimited
+            ? "The storage is refusing requests for now, so trying again immediately will not help. "
+            : "") +
+          "This device's bookmarks were already replaced; choose again once the storage answers."
+        );
+      }
+      logger.event(
+        "FirstSync",
+        `Made the adopted copy the group's baseline; ${designated.removed} stale peer file(s) removed. ` +
+        "Other devices will align on their next sync"
+      );
     } else if (choice === "local") {
       // "local" only deletes PEER files, which their owners re-upload on their next sync.
       // The marker written in the same pass is what makes that re-upload carry THIS tree

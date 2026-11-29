@@ -2883,5 +2883,17 @@
   },
   "opt_update_check_unavailable": {
     "message": "Le informazioni sulla versione non sono disponibili (il repository potrebbe essere privato). L'aggiornamento da un pacchetto locale funziona comunque."
+  },
+  "opt_direction_label": {
+    "message": "Direzione di sincronizzazione"
+  },
+  "opt_direction_desc": {
+    "message": "Scegli di nuovo quali preferiti prevalgono"
+  },
+  "opt_direction_hint": {
+    "message": "Anche i dispositivi già sincronizzati possono rispondere di nuovo. Si apre la configurazione per scegliere tra unire, usare la copia nel cloud o impostare questo browser come base. Non viene unito o sovrascritto nulla fino alla scelta."
+  },
+  "opt_direction_reask": {
+    "message": "Scegli di nuovo la direzione"
   }
 }
