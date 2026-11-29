@@ -129,7 +129,32 @@ All notable changes to Konode. Format loosely follows
   vanish inside the confirmation window are abandoned immediately as before, so a browser
   that never keeps what it is given still settles at one copy instead of one per sync.
 
-## [Unreleased]
+## [1.5.31] - 2026-11-29
+
+### Fixed
+
+- **The "choose a sync direction" question can be asked again on an already-synced device.**
+  Previously the three-way choice (combine / use the cloud copy / use this browser as the
+  baseline) was only shown the first time a device had never published bookmarks. After that
+  there was no way to reopen it, so when one browser's bookmark sync rewrote a whole tree a
+  person could only fall back to changing the conflict strategy. Settings → This device now
+  has a "Sync direction" card with a "Choose sync direction again" button. It reopens the
+  exact same three-way question in onboarding without merging, overwriting or publishing
+  anything until an answer is given; automatic sync is held while the question is open so
+  the decision is made on a still tree.
+
+- **"Use the cloud copy" now replaces the tree once, instead of re-merging on every cycle.**
+  The old action copied one peer's tree onto this browser but left the other peers' stale
+  bookmark files in place, wrote no shared baseline, and then immediately ran a normal sync
+  — so if the conflict strategy was "remote wins", that fresh sync pulled the old order and
+  renames straight back in. Repeated syncs then traded placements between devices and never
+  settled (a 115 field report: hundreds of moves and renames per round, the "64-move budget"
+  warning on every cycle). The action now saves a restore point, replaces the tree from the
+  newest peer, publishes that exact tree as the group's shared baseline, and clears the other
+  peers' stale bookmark files. Other browsers align to the baseline once on their next sync
+  and then resume ordinary two-way merging, so the old order records cannot replay. Choosing
+  a direction is now the way to make one device authoritative; "remote wins" stays a
+  continuous per-item merge policy and is not repurposed as a one-time overwrite.
 
 ## [1.5.28] - 2026-11-24
 
