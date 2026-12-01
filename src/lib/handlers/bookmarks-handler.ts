@@ -2524,8 +2524,35 @@ async function mergeBookmarks(
         // as the move path). Passing the peer's raw index made the browser reject the
         // create whenever the local parent was smaller — and the catch below turned
         // that into a bookmark that silently never appeared, on every sync.
-        const at = placementIndex(await browser.bookmarks.getChildren(parentId), prevKey, index, prevNth());
+        const live = await browser.bookmarks.getChildren(parentId);
+        // The placement map was taken before the fold. A browser's own bookmark sync
+        // can re-deliver this URL during the awaits above — especially on the one
+        // retry after a confirmed rollback — so "missing" there is not proof that it
+        // is missing now. Check the live siblings before creating; otherwise the
+        // same-parent twin stays forever (the merge keys presence by URL and never
+        // deletes a duplicate).
+        const wanted = kept ? [urlKey, kept] : [urlKey];
+        if (live.some((c) => c.url && wanted.some((k) => canonicalUrlKey(c.url as string) === k))) {
+          addedUrls.add(urlKey);
+          return;
+        }
+        const at = placementIndex(live, prevKey, index, prevNth());
+        // A confirmed create getting its one retry is the window in which a browser's
+        // own sync re-delivers the same URL. Only this rare path pays for a second
+        // check: if the browser won the race, keep ITS copy and discard the one we
+        // just made, instead of leaving a same-parent twin no later merge removes.
+        const retried = created.get(urlKey)?.kept === null;
         const made = await browser.bookmarks.create({ parentId, index: at, title: node.title, url: node.url });
+        if (retried && made?.id) {
+          const after = await browser.bookmarks.getChildren(parentId);
+          const twins = after.filter((c) => c.url && wanted.some((k) => canonicalUrlKey(c.url as string) === k));
+          const mine = twins.find((c) => c.id === made.id);
+          if (mine && twins.some((c) => c.id !== mine.id)) {
+            noteSelfRemoval(mine.id); // ours, not a user deletion — no tombstone, no next-sync re-add
+            await browser.bookmarks.remove(mine.id);
+            logger.event("mergeBookmarks", `The browser re-added ${node.url}; kept its copy instead of a duplicate`);
+          }
+        }
         addedUrls.add(urlKey);
         added++;
         // What the browser actually stored. A different URL is one this merge would never
@@ -2538,7 +2565,6 @@ async function mergeBookmarks(
         // A retry of a create that vanished once keeps its "one more and stop" mark.
         // Without this the fresh record would look like a first create and grant another
         // retry on every sync — one bookmark becoming thousands again (#41).
-        const retried = created.get(urlKey)?.kept === null;
         created.set(urlKey, madeUrl
           ? { url: node.url, at: Date.now(), kept: madeUrl }
           : retried ? { url: node.url, at: Date.now(), kept: null } : { url: node.url, at: Date.now() });
@@ -3245,8 +3271,10 @@ function restorePlacement(
  *  dateAdded, which beats an older peer deletion on the next sync (mergeBookmarks
  *  Step A keeps a local add strictly newer than the tombstone). Local tombstones for
  *  the restored URLs are dropped so this device doesn't immediately re-delete them.
- *  Folders are materialized lazily (only when a restored bookmark lands under them),
- *  so an empty folder from the snapshot isn't recreated. Returns the count added. */
+ *  Siblings the snapshot already has locally are also put back in the snapshot's
+ *  order; local-only nodes are kept and nothing is deleted. Folders are materialized
+ *  lazily (only when a restored bookmark lands under them), so an empty folder from
+ *  the snapshot isn't recreated. Returns the number of bookmarks added or moved. */
 export async function restoreBookmarks(snapshot: SyncBookmark[]): Promise<number> {
   assertDataTypeApi("bookmarks");
   // A restore point taken before a folder was excluded still holds it, and putting it back
@@ -3278,6 +3306,13 @@ export async function restoreBookmarks(snapshot: SyncBookmark[]): Promise<number
       return present.has(key) || (typeof kept === "string" && present.has(canonicalUrlKey(kept)));
     };
     let added = 0;
+    // A restore that only re-adds what is missing looks like it did nothing when a
+    // browser's own sync scrambled the order of bookmarks that are all still there.
+    // Remember the local parent each snapshot folder resolved to, then put the
+    // siblings the snapshot names back into that order. Nodes the snapshot does not
+    // name are left alone; nothing is deleted.
+    const folderIds = new WeakMap<SyncBookmark, string>();
+    const parentsToOrder: Array<{ parentId: string; children: SyncBookmark[] }> = [];
     const claimed = new Set<string>(); // see sameTitleFolder
     const excluded = local?.part.excludedIds ?? new Set<string>();
 
@@ -3319,9 +3354,11 @@ export async function restoreBookmarks(snapshot: SyncBookmark[]): Promise<number
           folderId = (await browser.bookmarks.create({ parentId, index: restorePlacement(children, siblings, i), title: node.title })).id;
           claimed.add(folderId);
         }
+        folderIds.set(node, folderId);
         return folderId;
       };
       await walkChildren(node.children ?? [], ensureThis);
+      if (folderId) parentsToOrder.push({ parentId: folderId, children: node.children ?? [] });
     };
     const walkChildren = async (kids: SyncBookmark[], ensureParent: () => Promise<string>): Promise<void> => {
       for (let i = 0; i < kids.length; i++) await walk(kids[i], ensureParent, kids, i);
@@ -3332,10 +3369,39 @@ export async function restoreBookmarks(snapshot: SyncBookmark[]): Promise<number
       const root = roots[r];
       if (!root) continue;
       const targetRootId = matchLocalRoot(root, localRoots, r) ?? otherId;
+      parentsToOrder.push({ parentId: targetRootId, children: root.children ?? [] });
       await walkChildren(root.children ?? [], () => Promise.resolve(targetRootId));
     }
+    let reordered = 0;
+    for (const { parentId, children } of parentsToOrder) {
+      const byUrl = new Map<string, string>();
+      for (const c of await browser.bookmarks.getChildren(parentId)) {
+        if (c.url) byUrl.set(canonicalUrlKey(c.url), c.id);
+      }
+      const used = new Set<string>();
+      const desired: string[] = [];
+      for (const n of children) {
+        const id = n.url ? byUrl.get(canonicalUrlKey(n.url)) : folderIds.get(n);
+        if (id && !used.has(id)) { desired.push(id); used.add(id); }
+      }
+      if (desired.length < 2) continue;
+      // Only permute the SLOTS the snapshot's own siblings occupy. Nodes this
+      // snapshot never named keep their exact positions — a local addition made
+      // after the point must not be shoved to the end just because someone asked
+      // to restore the earlier order.
+      const live = await browser.bookmarks.getChildren(parentId);
+      const slots = live.map((c, i) => (used.has(c.id) ? i : -1)).filter((i) => i >= 0);
+      const plan = desired.map((id, k) => ({ id, index: slots[k] })).filter((p) => p.index !== undefined);
+      for (const p of plan) {
+        if (live[p.index]?.id === p.id) continue;
+        noteSelfMove(p.id, parentId); // ours, not a user drag
+        await browser.bookmarks.move(p.id, { parentId, index: p.index });
+        reordered++;
+      }
+    }
+    if (reordered) logger.event("Snapshots", `Reordered ${reordered} bookmark(s) to the restore point`);
     logger.event("Snapshots", `Restored ${added} bookmark(s)`);
-    return added;
+    return added + reordered;
   } finally {
     wholesaleImports--;
     activeImports--;

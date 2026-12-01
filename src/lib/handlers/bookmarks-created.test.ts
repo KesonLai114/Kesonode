@@ -212,6 +212,29 @@ describe("a browser that does not keep a bookmark as given (#41)", () => {
     expect((await getCreated()).find((r) => r.url === PEER)?.kept).toBeNull();
   });
 
+  it("does not make a second copy if the browser re-delivers the bookmark during the retry", async () => {
+    // Chrome's own bookmark sync can put the URL back between the merge's "missing"
+    // check and the create that follows the awaits. The placement map predates the
+    // fold, so the retry used to create a same-parent twin that no later merge removes.
+    await importBookmarks(newTab());
+    const [peerNode] = (await chrome.bookmarks.getChildren("1")).filter((c) => c.url === PEER);
+    await chrome.bookmarks.remove(peerNode.id);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 11 * MINUTE + 46_000);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (chrome.bookmarks as any).create = async (props: CreateProps) => {
+      if (props.url === PEER && props.parentId === "1") {
+        const live = (await chrome.bookmarks.getChildren("1")).filter((c) => c.url === PEER);
+        if (!live.length) await realCreate({ parentId: "1", title: "Browser sync", url: PEER });
+      }
+      return realCreate(props);
+    };
+
+    await importBookmarks(newTab());
+    expect((await chrome.bookmarks.getChildren("1")).filter((c) => c.url === PEER)).toHaveLength(1);
+  });
+
   it("gives up after a confirmed create is rolled back twice", async () => {
     await importBookmarks(newTab());
     const drop = async () => {

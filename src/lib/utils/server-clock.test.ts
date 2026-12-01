@@ -137,13 +137,16 @@ describe("reading the storage's clock off a response", () => {
     const events = vi.spyOn(logger, "event").mockImplementation(() => {});
     w.offset = 0; w.rtt = 40;
     await w.ping();
-    // Since then the device's clock was set 4.6 s forward: this response was made 4.6 s
-    // into the future as far as the range held is concerned.
-    const made = Math.floor((w.t + 4600) / SECOND) * SECOND;
-    await noteServerDate(http(made), w.t, w.t + 40);
-    // One disagreement could be a cached Date; three in a row are a real change.
-    await noteServerDate(http(made), w.t + 80, w.t + 120);
-    await noteServerDate(http(made), w.t + 160, w.t + 200);
+    // Since then the device's clock was set 4.6 s forward: these responses were made
+    // 4.6 s into the future as far as the range held is concerned. Three advancing
+    // Dates over half a minute are needed before that is accepted as a real change.
+    const base = w.t;
+    for (let i = 0; i < 3; i++) {
+      const sent = base + i * 15_000;
+      const made = Math.floor((sent + 4600) / SECOND) * SECOND;
+      await noteServerDate(http(made), sent, sent + 40);
+      if (i < 2) expect(events).not.toHaveBeenCalled();
+    }
     const s = await state();
     expect(s.samples).toBe(1);
     expect(events).toHaveBeenCalledTimes(1);
@@ -177,16 +180,86 @@ describe("reading the storage's clock off a response", () => {
       ...defaultServerClockState(), samples: 6, lo: -10, hi: 30,
       since: w.t, measuredAt: w.t, probedAt: w.t, rtt: 40, settled: true,
     });
-    const moved = Math.floor((w.t + 4600) / SECOND) * SECOND;
-    await noteServerDate(http(moved), w.t, w.t + 40);
-    await noteServerDate(http(moved), w.t + 80, w.t + 120);
-    expect(events).not.toHaveBeenCalled();
-    await noteServerDate(http(moved), w.t + 160, w.t + 200);
+    const base = w.t;
+    for (let i = 0; i < 3; i++) {
+      const sent = base + i * 15_000;
+      const moved = Math.floor((sent + 4600) / SECOND) * SECOND;
+      await noteServerDate(http(moved), sent, sent + 40);
+      if (i < 2) expect(events).not.toHaveBeenCalled();
+    }
     expect(events).toHaveBeenCalledTimes(1);
     expect(events.mock.calls[0][1]).toMatch(/clock changed under Kesonode/);
     const s = await state();
     expect(s.samples).toBe(1);
     expect(s.settled).toBe(false);
+  });
+
+  it("ignores a burst of cached responses that keep replaying the same stale Date", async () => {
+    // The field log repeated every sync: three stale headers reached the 3-conflict
+    // threshold, the range was rebuilt from one of them, and the next sync's fresh
+    // headers disagreed with that bad range. A cached response has a FIXED Date, so
+    // replaying one must never rebuild the measurement.
+    const events = vi.spyOn(logger, "event").mockImplementation(() => {});
+    await setServerClockState({
+      ...defaultServerClockState(), samples: 6, lo: -10, hi: 30,
+      since: w.t, measuredAt: w.t, probedAt: w.t, rtt: 40, settled: true,
+    });
+    const stale = Math.floor((w.t - 60_000) / SECOND) * SECOND;
+    for (let i = 0; i < 8; i++) {
+      await noteServerDate(http(stale), w.t + i * 40, w.t + i * 40 + 40);
+    }
+    expect(events).not.toHaveBeenCalled();
+    const s = await state();
+    expect(s.samples).toBe(6);
+    expect(s.hi - s.lo).toBeLessThan(100);
+    expect(s.settled).toBe(true);
+  });
+
+  it("does not accept a replayed cached Date even when the syncs are minutes apart", async () => {
+    // The field log spanned hours. Three stale readings spread over half a minute
+    // must still not be mistaken for a clock change: their Date never advances.
+    const events = vi.spyOn(logger, "event").mockImplementation(() => {});
+    await setServerClockState({
+      ...defaultServerClockState(), samples: 6, lo: -10, hi: 30,
+      since: w.t, measuredAt: w.t, probedAt: w.t, rtt: 40, settled: true,
+    });
+    const stale = Math.floor((w.t - 60_000) / SECOND) * SECOND;
+    for (let i = 0; i < 3; i++) {
+      const sent = w.t + i * 15_000;
+      await noteServerDate(http(stale), sent, sent + 40);
+    }
+    expect(events).not.toHaveBeenCalled();
+    expect((await state()).samples).toBe(6);
+  });
+
+  it("does not let a stale reset make the next sync's fresh Dates look like a second change", async () => {
+    const events = vi.spyOn(logger, "event").mockImplementation(() => {});
+    await setServerClockState({
+      ...defaultServerClockState(), samples: 6, lo: -10, hi: 30,
+      since: w.t, measuredAt: w.t, probedAt: w.t, rtt: 40, settled: true,
+    });
+    const stale = Math.floor((w.t - 60_000) / SECOND) * SECOND;
+    for (let i = 0; i < 3; i++) {
+      await noteServerDate(http(stale), w.t + i * 40, w.t + i * 40 + 40);
+    }
+    const fresh = Math.floor(w.t / SECOND) * SECOND;
+    for (let i = 0; i < 3; i++) {
+      await noteServerDate(http(fresh), w.t + 200 + i * 40, w.t + 240 + i * 40);
+    }
+    expect(events).not.toHaveBeenCalled();
+    // The stale headers changed nothing; the three fresh ones folded in normally.
+    expect((await state()).samples).toBe(9);
+  });
+
+  it("does not settle a range while disagreeing responses are still pending", async () => {
+    await setServerClockState({
+      ...defaultServerClockState(), samples: 6, lo: -10, hi: 30,
+      since: w.t, measuredAt: w.t + 1, probedAt: w.t, rtt: 40, settled: false,
+    });
+    const stale = Math.floor((w.t - 60_000) / SECOND) * SECOND;
+    const ping = async () => { await noteServerDate(http(stale), w.t + 100, w.t + 140); };
+    await probeServerClock(ping, w);
+    expect((await state()).settled).toBe(false);
   });
 
   it("starts again without a fuss when half a day has passed since the range was begun", async () => {

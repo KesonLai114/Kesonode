@@ -50,6 +50,17 @@ const WINDOW_MAX_AGE_MS = 12 * 60 * 60_000;
 const NOTEWORTHY_MS = 2000;
 /** A cached response's `Date` is minutes old; one of those is not a clock being set. */
 const CONFLICT_LIMIT = 3;
+/**
+ * Repeated disagreement is still only a suspicion. A cached response carries a FIXED
+ * Date, so replaying one must never rebuild the range; a real clock change produces
+ * Dates that keep advancing while staying mutually consistent. Wait for that to have
+ * lasted this long before accepting it.
+ */
+const CHANGE_CONFIRM_MS = 30_000;
+/** A run this old is a new episode, not the continuation of one change. */
+const CONFLICT_WINDOW_MS = 30 * 60_000;
+/** One notice per episode. Repeated notices filled the Activity log and hid sync events. */
+const NOTICE_COOLDOWN_MS = 10 * 60_000;
 
 /** The storage's clock, read from an HTTP `Date` header, in ms since the epoch. */
 export function parseHttpDate(header: string | null | undefined): number | null {
@@ -86,8 +97,9 @@ function describeOffset(offset: number): string {
  * `[made - receivedAt, made + 1000 - sentAt]` BEHIND the storage's: a second, and the
  * round trip on top. That range is
  * intersected with the one held. A single empty intersection is far more often a stale
- * `Date` from a cached response than a clock being set, so it is ignored. Only three
- * consecutive disagreements restart the range and tell the user.
+ * `Date` from a cached response than a clock being set, so it is remembered but not
+ * applied. Only a run of disagreements with ADVANCING, mutually consistent Dates that
+ * lasts half a minute rebuilds the range and tells the user.
  */
 export function noteServerDate(
   header: string | null | undefined, sentAt: number, receivedAt: number,
@@ -100,10 +112,16 @@ export function noteServerDate(
   if (receivedAt - sentAt > SECOND) return Promise.resolve();
   let note: string | null = null;
   const fresh: ServerClockSample = { lo, hi, rtt: receivedAt - sentAt };
+  // A disagreement is kept apart from the measurement until it proves itself. Clearing
+  // it on any successful sample means an ordinary cached response among fresh traffic
+  // never accumulates into a false clock change.
+  const clearConflict = {
+    conflicts: 0, conflictLo: 0, conflictHi: 0, conflictMade: 0, conflictSince: 0,
+  };
   return updateServerClockState((cur) => {
     const reset = (): ServerClockState => ({
-      ...cur, lo, hi, samples: 1, since: receivedAt, measuredAt: receivedAt,
-      rtt: fresh.rtt, settled: false, conflicts: 0,
+      ...cur, ...clearConflict, lo, hi, samples: 1, since: receivedAt, measuredAt: receivedAt,
+      rtt: fresh.rtt, settled: false,
     });
     if (cur.samples === 0) {
       const offset = (lo + hi) / 2;
@@ -116,17 +134,43 @@ export function noteServerDate(
     if (receivedAt - cur.since > WINDOW_MAX_AGE_MS) return reset();
     const nlo = Math.max(cur.lo, lo);
     const nhi = Math.min(cur.hi, hi);
-    if (nlo > nhi) {
-      const conflicts = (cur.conflicts ?? 0) + 1;
-      if (conflicts < CONFLICT_LIMIT) return { ...cur, conflicts };
-      note = "The clock changed under Kesonode (a device or the storage was set, or a cached " +
-        "Date gave a stale reading). Bookmark order is being timed by the storage's clock " +
-        "again from this measurement on.";
-      return reset();
+    if (nlo <= nhi) {
+      return {
+        ...cur, ...clearConflict, lo: nlo, hi: nhi, samples: cur.samples + 1,
+        measuredAt: receivedAt, rtt: fresh.rtt,
+      };
     }
+    // A cached response keeps the SAME Date on every read. Its derived interval slides
+    // with the local clock, so three replays may agree with each other, but they carry
+    // no evidence that the clock moved: require the Date itself to keep advancing.
+    const priorCount = cur.conflicts ?? 0;
+    const conflictLo = cur.conflictLo ?? lo;
+    const conflictHi = cur.conflictHi ?? hi;
+    const conflictMade = cur.conflictMade ?? 0;
+    const conflictSince = cur.conflictSince ?? receivedAt;
+    const overlapLo = Math.max(conflictLo, lo);
+    const overlapHi = Math.min(conflictHi, hi);
+    const consistent = made > conflictMade && overlapLo <= overlapHi
+      && receivedAt >= conflictSince && receivedAt - conflictSince <= CONFLICT_WINDOW_MS;
+    const run = consistent
+      ? { count: priorCount + 1, lo: overlapLo, hi: overlapHi, made, since: conflictSince }
+      : { count: 1, lo, hi, made, since: receivedAt };
+    const proven = run.count >= CONFLICT_LIMIT && receivedAt - run.since >= CHANGE_CONFIRM_MS;
+    const quiet = receivedAt - (cur.notifiedAt ?? 0) >= NOTICE_COOLDOWN_MS;
+    if (!proven || !quiet) {
+      return {
+        ...cur,
+        conflicts: run.count, conflictLo: run.lo, conflictHi: run.hi,
+        conflictMade: run.made, conflictSince: run.since,
+      };
+    }
+    note = "The clock changed under Kesonode (a device or the storage was set). Disagreeing " +
+      "responses kept arriving with advancing Dates, so bookmark order is being timed by " +
+      "the storage's clock again from this measurement on.";
     return {
-      ...cur, lo: nlo, hi: nhi, samples: cur.samples + 1,
-      measuredAt: receivedAt, rtt: fresh.rtt, conflicts: 0,
+      ...cur, ...clearConflict, notifiedAt: receivedAt,
+      lo: run.lo, hi: run.hi, samples: 1, since: receivedAt, measuredAt: receivedAt,
+      rtt: fresh.rtt, settled: false,
     };
   }).then(() => { if (note) logger.event("Clock", note); }).catch(() => {
     // The measurement is an improvement, never a requirement.
@@ -212,7 +256,10 @@ export async function probeServerClock(
   await updateServerClockState((cur) => ({
     ...cur,
     // As narrow as this connection makes it: one more probe would come back the same.
-    settled: cur.samples > 0 && (exhausted || cur.hi - cur.lo <= asNarrowAsGets(cur)),
+    // A run of unresolved disagreements is not a settled measurement, however narrow
+    // the OLD range still looks — otherwise ensureServerClock stops probing it.
+    settled: cur.samples > 0 && (cur.conflicts ?? 0) === 0
+      && (exhausted || cur.hi - cur.lo <= asNarrowAsGets(cur)),
   }));
 }
 

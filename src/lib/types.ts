@@ -60,8 +60,21 @@ export interface ServerClockState {
   rtt: number;
   /** A probe concluded this range is as narrow as the connection allows. */
   settled: boolean;
-  /** Consecutive responses that disagreed with the range. Stale cached Dates look just like a clock change. */
+  /**
+   * Consecutive responses that disagreed with the range AND agree with each other.
+   * A cached response carries a FIXED, old Date; replaying it must not rebuild the
+   * range, so it only counts when its Date is newer than the previous disagreement's.
+   */
   conflicts: number;
+  /** Narrowest range the consecutive disagreements agree on; 0 until one is seen. */
+  conflictLo: number;
+  conflictHi: number;
+  /** HTTP Date of the newest disagreement, so a replayed cached header is ignored. */
+  conflictMade: number;
+  /** When the disagreement run began, on this device's clock. */
+  conflictSince: number;
+  /** Last time a clock-change notice was written, so one episode is reported once. */
+  notifiedAt: number;
 }
 
 /**

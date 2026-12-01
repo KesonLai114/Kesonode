@@ -36,6 +36,19 @@ async function titles(parentId = "1"): Promise<string[]> {
 }
 
 describe("restoreBookmarks keeps the snapshot's order (#29)", () => {
+  it("puts bookmarks that are already present back into the snapshot's order", async () => {
+    // The field report: nothing was missing, so the additive restore added 0 and
+    // looked like it had done nothing, while the bar stayed scrambled.
+    await seedLink("C");
+    await seedLink("A");
+    await seedLink("B");
+
+    const added = await restoreBookmarks(snapshot([link("A"), link("B"), link("C")]));
+
+    expect(added).toBe(3);
+    expect(await titles()).toEqual(["A", "B", "C"]);
+  });
+
   it("puts a missing bookmark back between the ones that survived", async () => {
     await seedLink("A");
     await seedLink("C");

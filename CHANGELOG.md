@@ -8,6 +8,33 @@ All notable changes to Konode. Format loosely follows
 > upstream releases, not to this fork's product name. Kesonode-only changes are recorded
 > in the section immediately below and never change the upstream wire contract.
 
+## [Unreleased]
+
+### Fixed
+
+- **Repeated clock-change notices no longer bury the Activity log.** A cached HTTP `Date`
+  can be replayed by a proxy or the browser after `no-store`; three such responses used to
+  rebuild the measurement from that stale reading, after which the next sync's fresh
+  readings disagreed and logged a second notice. A disagreement now only counts when its
+  `Date` advances, its interval agrees with the previous disagreement, and the run lasts
+  half a minute; one episode is reported at most once every ten minutes. A range with a
+  pending disagreement is no longer marked settled, so probing continues. The field log's
+  repeated notices now have a reproducible test for each of those three faults.
+
+- **Restoring a point now also restores the order of bookmarks that are still there.**
+  Restore points were additive: if none of the URLs were missing, the click added zero
+  bookmarks and the scrambled bar did not move at all — the reported "no effect". The
+  siblings named in the point are now put back into that point's order, while bookmarks
+  added since the point keep their positions and nothing is deleted. Folders matched by
+  the restore are ordered too.
+
+- **A browser re-delivering a bookmark mid-retry no longer creates a permanent twin.**
+  After a bookmark survived the confirmation window and was later rolled back by the
+  browser's own sync, the one retry used a presence map taken before the merge. If the
+  browser put the same URL back during the awaits, Kesonode created a second copy in the
+  same folder, which no later sync removed. The retry now re-reads the live siblings
+  before creating and keeps the browser's copy if it won the race.
+
 ## [1.5.29] - 2026-11-26
 
 ### Fixed
