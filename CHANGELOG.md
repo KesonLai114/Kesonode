@@ -8,7 +8,7 @@ All notable changes to Konode. Format loosely follows
 > upstream releases, not to this fork's product name. Kesonode-only changes are recorded
 > in the section immediately below and never change the upstream wire contract.
 
-## [Unreleased]
+## [1.5.32] - 2026-12-01
 
 ### Fixed
 
@@ -34,6 +34,8 @@ All notable changes to Konode. Format loosely follows
   browser put the same URL back during the awaits, Kesonode created a second copy in the
   same folder, which no later sync removed. The retry now re-reads the live siblings
   before creating and keeps the browser's copy if it won the race.
+
+## [Unreleased]
 
 ## [1.5.29] - 2026-11-26
 
