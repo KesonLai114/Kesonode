@@ -35,7 +35,7 @@ All notable changes to Konode. Format loosely follows
   same folder, which no later sync removed. The retry now re-reads the live siblings
   before creating and keeps the browser's copy if it won the race.
 
-## [Unreleased]
+## [1.5.33] - 2026-12-04
 
 ### Added
 
@@ -92,6 +92,8 @@ All notable changes to Konode. Format loosely follows
 - **Bookmarks: an Opera / Vivaldi Trash folder no longer leaks into the tree**, a
   re-delivered bookmark no longer creates a permanent twin mid-retry, and a bookmark that
   left this device is recorded from the live tree instead of from a snapshot.
+
+## [Unreleased]
 
 ## [1.5.29] - 2026-11-26
 
