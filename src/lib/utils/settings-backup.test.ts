@@ -490,7 +490,9 @@ describe("settings backup compatibility matrix", () => {
     settings.sync_interval_seconds = "sixty";
     settings.conflict_strategy = "unknown-strategy";
     settings.bulk_delete_percent = 999;
-    settings.active_backend = "dropbox";
+    // A backend this build has no card or backend for. `dropbox` used to serve here, and is
+    // a real backend now, so the unknown value has to be one nothing implements.
+    settings.active_backend = "ftp";
     settings.debug_mode = "yes";
     settings.enabled_types = "bookmarks";
     settings.compat_mode = "not-a-mode";

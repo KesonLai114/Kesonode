@@ -3,15 +3,29 @@ import { sendMessage, request } from "@/lib/utils/messaging";
 import { browser } from "@/lib/utils/ext";
 import { t, tParts, plural } from "@/lib/utils/i18n";
 import { interactiveSignIn, isDriveAuthAvailable, getStoredGDriveUser } from "@/lib/backends/gdrive-oauth";
+import {
+  interactiveDropboxSignIn, isDropboxAuthAvailable, getStoredDropboxUser, DROPBOX_ORIGINS,
+} from "@/lib/backends/dropbox-oauth";
 import { loadDraft, saveDraft, clearDraft, type DraftStep } from "@/lib/onboarding-draft";
+import { isRefusedHttpUrl, isSecureBackendUrl } from "@/lib/utils/url";
+import { forgeBaseUrl } from "@/lib/backends/gitea-backend";
+import { inferS3Region, s3Target, s3SettingsProblem } from "@/lib/backends/s3-backend";
 
 // Some engines (notably iOS WebKit, e.g. Orion) don't support interactive Google
 // sign-in; gate the Drive option so users aren't sent into a dead end.
 const DRIVE_AVAILABLE = isDriveAuthAvailable();
+// Dropbox signs in through the same auth window, so the same engines lack it (and a build
+// with no Dropbox app key cannot sign in anywhere).
+const DROPBOX_AVAILABLE = isDropboxAuthAvailable();
+/** A sign-in card this browser cannot complete: dimmed, and said so on the card. */
+const signInOff = (p: { signIn?: boolean; backend: BackendType }): boolean =>
+  !!p.signIn && !(p.backend === "dropbox" ? DROPBOX_AVAILABLE : DRIVE_AVAILABLE);
+/** Where an App-folder Dropbox app puts its files. Rendered as code, never translated. */
+const DROPBOX_FOLDER = "Apps/Kesonode";
 import type { BackendType, BookmarkExclusion, DataType, FirstSyncChoice, SyncSettings } from "@/lib/types";
 import { BookmarkExclusionTree } from "@/lib/ui/bookmark-exclusion-tree";
 import {
-  allDataTypeAvailability, ensurePermissionWatched, unsupportedReason,
+  allDataTypeAvailability, ensurePermission, ensurePermissionWatched, unsupportedReason,
   permissionsToEnable, tabGroupsAskable, missingPermissionsFor, type Availability,
 } from "@/lib/utils/capabilities";
 import {
@@ -160,6 +174,11 @@ export default function OnboardingApp() {
   const [gdriveConnecting, setGdriveConnecting] = useState(false);
   const [gdriveError, setGdriveError] = useState<string | null>(null);
 
+  // Dropbox, the same three as Drive
+  const [dropboxUser, setDropboxUser] = useState<{ email: string; displayName: string; account_id: string } | null>(null);
+  const [dropboxConnecting, setDropboxConnecting] = useState(false);
+  const [dropboxError, setDropboxError] = useState<string | null>(null);
+
   // GitHub
   const [githubToken, setGithubToken] = useState("");
   const [githubRepo, setGithubRepo] = useState("");
@@ -168,6 +187,21 @@ export default function OnboardingApp() {
   const [githubChecking, setGithubChecking] = useState(false);
   const [showToken, setShowToken] = useState(false);
   const [githubError, setGithubError] = useState<string | null>(null);
+  // Gitea / Forgejo. Its own fields, not GitHub's: a token typed for one forge must never
+  // be sent to the other. Not checked as it is typed, unlike GitHub's: the instance can be
+  // reached only once its host permission is granted, which Finish asks for.
+  const [giteaUrl, setGiteaUrl] = useState("");
+  const [giteaToken, setGiteaToken] = useState("");
+  const [giteaRepo, setGiteaRepo] = useState("");
+  const [giteaBranch, setGiteaBranch] = useState("main");
+  // S3 and S3-compatible storage. The fields setup needs and no more: the folder in the
+  // bucket and path-style addressing keep their defaults here (the compat folder, and on
+  // for a custom endpoint) and are in Settings for anyone who needs them changed.
+  const [s3Endpoint, setS3Endpoint] = useState("");
+  const [s3Region, setS3Region] = useState("");
+  const [s3Bucket, setS3Bucket] = useState("");
+  const [s3AccessKeyId, setS3AccessKeyId] = useState("");
+  const [s3SecretAccessKey, setS3SecretAccessKey] = useState("");
   // Latest-wins guard + debounce timer for the token check. See scheduleVerify.
   const verifySeq = useRef(0);
   const verifyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -240,6 +274,15 @@ export default function OnboardingApp() {
   // Derived from the selected provider card.
   const backend: BackendType | null = provider ? providerById(provider).backend : null;
   const effectiveWebdavUrl = provider === "nextcloud" ? nextcloudUrl(ncHost, webdavUser) : webdavUrl;
+  // The instance as the backend will spell it, and whether it is one Kesonode refuses.
+  const giteaBase = forgeBaseUrl(giteaUrl);
+  const giteaUrlRefused = isRefusedHttpUrl(giteaUrl);
+  // What the S3 fields add up to, as Settings would save them.
+  const s3Settings = {
+    endpoint: s3Endpoint.trim(), region: s3Region.trim(), bucket: s3Bucket.trim(),
+    accessKeyId: s3AccessKeyId.trim(), secretAccessKey: s3SecretAccessKey,
+  };
+  const s3EndpointRefused = isRefusedHttpUrl(s3Endpoint);
 
   /**
    * The storage this install is actually using, named the way the user picked it.
@@ -254,7 +297,10 @@ export default function OnboardingApp() {
       return pid ? providerLabel(providerById(pid)) : "WebDAV";
     }
     if (b?.type === "gdrive") return "Google Drive";
+    if (b?.type === "dropbox") return "Dropbox";
     if (b?.type === "github") return "GitHub";
+    if (b?.type === "gitea") return "Gitea / Forgejo";
+    if (b?.type === "s3") return "S3";
     return s.active_backend ?? "—";
   };
 
@@ -283,6 +329,13 @@ export default function OnboardingApp() {
   };
 
   const hintStyle = { fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.4 };
+
+  // The App folder by its path, a literal like the Drive scope, split around its
+  // placeholder so a language that puts the path first still reads correctly.
+  const dropboxFolderHint = () => {
+    const [before, after] = tParts("opt_dropbox_folder_hint");
+    return <>{before}<code>{DROPBOX_FOLDER}</code>{after}</>;
+  };
 
   /**
    * Forget the `?reason=` this page was opened with.
@@ -417,10 +470,11 @@ export default function OnboardingApp() {
     if (PERMISSION_MODE) { setRestored(true); return; }
     void (async () => {
       try {
-        const [res, draft, driveUser, stateRes] = await Promise.all([
+        const [res, draft, driveUser, dbxUser, stateRes] = await Promise.all([
           request({ type: "GET_SETTINGS" }),
           loadDraft().catch(() => null),
           getStoredGDriveUser().catch(() => null),
+          getStoredDropboxUser().catch(() => null),
           request({ type: "GET_STATE" }),
         ]);
         const settings = res.ok && res.res.type === "SETTINGS" ? res.res.payload : null;
@@ -430,6 +484,7 @@ export default function OnboardingApp() {
         // from its own state, showed a signed-in user as signed out, and sent them back
         // through Google's consent: on a phone, the same trip that lost the page.
         if (driveUser) setGdriveUser(driveUser);
+        if (dbxUser) setDropboxUser(dbxUser);
 
         // Already set up, and nobody asked to reconfigure. Show what is stored instead of
         // the wizard. This is the guard that keeps a reloaded tab, a bookmark, or a link
@@ -499,6 +554,15 @@ export default function OnboardingApp() {
         setGithubToken(draft.githubToken);
         setGithubRepo(draft.githubRepo);
         setGithubBranch(draft.githubBranch);
+        setGiteaUrl(draft.giteaUrl);
+        setGiteaToken(draft.giteaToken);
+        setGiteaRepo(draft.giteaRepo);
+        setGiteaBranch(draft.giteaBranch);
+        setS3Endpoint(draft.s3Endpoint);
+        setS3Region(draft.s3Region);
+        setS3Bucket(draft.s3Bucket);
+        setS3AccessKeyId(draft.s3AccessKeyId);
+        setS3SecretAccessKey(draft.s3SecretAccessKey);
         setWebdavUrl(draft.webdavUrl);
         setWebdavUser(draft.webdavUser);
         setWebdavPass(draft.webdavPass);
@@ -527,12 +591,16 @@ export default function OnboardingApp() {
       void saveDraft({
         step: step as DraftStep, deviceLabel, provider,
         githubToken, githubRepo, githubBranch,
+        giteaUrl, giteaToken, giteaRepo, giteaBranch,
+        s3Endpoint, s3Region, s3Bucket, s3AccessKeyId, s3SecretAccessKey,
         webdavUrl, webdavUser, webdavPass, ncHost,
         dataTypes, bookmarkExclusions: exclusions,
       }).catch(() => { /* a draft that cannot be written costs a retype, nothing more */ });
     }, 300);
     return () => clearTimeout(id);
   }, [restored, step, deviceLabel, provider, githubToken, githubRepo, githubBranch,
+    giteaUrl, giteaToken, giteaRepo, giteaBranch,
+    s3Endpoint, s3Region, s3Bucket, s3AccessKeyId, s3SecretAccessKey,
     webdavUrl, webdavUser, webdavPass, ncHost, dataTypes, exclusions]);
 
   useEffect(() => {
@@ -770,7 +838,10 @@ export default function OnboardingApp() {
   const canProceedBackend = () => {
     if (!provider) return false;
     if (provider === "gdrive") return !!gdriveUser;
+    if (provider === "dropbox") return !!dropboxUser;
     if (provider === "github") return !!githubUser && !!githubRepo;
+    if (provider === "gitea") return !!giteaBase && isSecureBackendUrl(giteaBase) && !!giteaToken.trim() && !!giteaRepo.trim();
+    if (provider === "s3") return !s3SettingsProblem(s3Settings);
     if (provider === "nextcloud") return !!(ncHost && webdavUser && webdavPass);
     return !!(effectiveWebdavUrl && webdavUser && webdavPass);
   };
@@ -808,9 +879,25 @@ export default function OnboardingApp() {
 
   /** The host permission this setup will ask for. Empty for a backend that needs none. */
   const plannedOrigins = (): string[] => {
-    if (backend !== "webdav") return [];
-    const origin = webdavOrigin(effectiveWebdavUrl);
-    return origin ? [origin] : [];
+    const out: string[] = [];
+    if (backend === "webdav") {
+      const origin = webdavOrigin(effectiveWebdavUrl);
+      if (origin) out.push(origin);
+    }
+    // Gitea and S3 are hosts of the user's own, exactly like a WebDAV server, so they are
+    // built here too — but only from an address Continue would accept, since a restored
+    // draft can carry one this build refuses.
+    if (backend === "gitea" && giteaBase && isSecureBackendUrl(giteaBase)) {
+      try { out.push(new URL(giteaBase).origin + "/*"); } catch { /* Continue refuses it */ }
+    }
+    if (backend === "s3" && !s3EndpointRefused) {
+      const target = s3Target(s3Settings);
+      if (target && isSecureBackendUrl(target.origin)) out.push(target.origin + "/*");
+    }
+    // Granted at sign-in already, so normally no prompt: asked again in case it was taken
+    // back in the browser's settings since.
+    if (backend === "dropbox") out.push(...DROPBOX_ORIGINS);
+    return out;
   };
 
   // Read once per render for the notice above Finish. Narrower than what `finish()`
@@ -849,8 +936,18 @@ export default function OnboardingApp() {
     const optPerms = plannedPermissions();
     const origins = plannedOrigins();
     if (backend === "webdav" && origins.length === 0) {
-      setSetupError(t("onb_err_bad_webdav_url"));
+      setSetupError(isRefusedHttpUrl(effectiveWebdavUrl) ? t("webdav_err_http") : t("onb_err_bad_webdav_url"));
       return;
+    }
+    // The same rules as WebDAV, for the same reasons: synchronous checks, so the gesture
+    // survives, and a restored draft may carry an address Continue would have refused.
+    if (backend === "gitea") {
+      if (!giteaBase) { setSetupError(t("gitea_err_bad_url")); return; }
+      if (!isSecureBackendUrl(giteaBase)) { setSetupError(t("gitea_err_http")); return; }
+    }
+    if (backend === "s3") {
+      if (s3EndpointRefused) { setSetupError(t("s3_err_http")); return; }
+      if (!s3Target(s3Settings) || s3SettingsProblem(s3Settings)) { setSetupError(t("s3_err_bad_settings")); return; }
     }
 
     const seq = ++finishSeq.current;
@@ -879,7 +976,11 @@ export default function OnboardingApp() {
         setSetupError(
           outcome === "cannot-prompt"
             ? t("onb_err_perms_no_prompt")
-            : t(origins.length ? "onb_err_perms_webdav" : "onb_err_perms_types")
+            : !origins.length
+              ? t("onb_err_perms_types")
+              : backend === "gitea" ? t("gitea_err_perms")
+              : backend === "s3" ? t("s3_err_perms")
+              : backend === "dropbox" ? t("dropbox_err_perms") : t("onb_err_perms_webdav")
         );
         return;
       }
@@ -900,10 +1001,26 @@ export default function OnboardingApp() {
       if (backend === "gdrive") {
         // The session (incl. refresh token) was already persisted by connectGDrive.
         backends.push({ type: "gdrive" as const, label: "Google Drive", enabled: true, gdrive: {} });
+      } else if (backend === "dropbox") {
+        // The session was persisted by connectDropbox; the account goes into the config,
+        // which the destination tag is built from.
+        backends.push({ type: "dropbox" as const, label: "Dropbox", enabled: true, dropbox: { account: dropboxUser?.account_id } });
       } else if (backend === "github") {
         backends.push({
           type: "github" as const, label: "GitHub", enabled: true,
           github: { token: githubToken, repo: githubRepo, branch: githubBranch.trim() || "main" },
+        });
+      } else if (backend === "gitea") {
+        backends.push({
+          type: "gitea" as const, label: "Gitea / Forgejo", enabled: true,
+          gitea: { url: giteaBase, token: giteaToken.trim(), repo: giteaRepo.trim(), branch: giteaBranch.trim() || "main" },
+        });
+      } else if (backend === "s3") {
+        // Region left out when empty, so it keeps following the endpoint; the folder and
+        // path-style addressing keep their defaults.
+        backends.push({
+          type: "s3" as const, label: "S3", enabled: true,
+          s3: { ...s3Settings, region: s3Settings.region || undefined },
         });
       } else if (backend === "webdav") {
         backends.push({
@@ -1013,6 +1130,28 @@ export default function OnboardingApp() {
         setGdriveError(err instanceof Error ? err.message : t("onb_signin_failed"));
       } finally {
         setGdriveConnecting(false);
+      }
+    })();
+  };
+
+  // ─── Dropbox OAuth ─────────────────────────────────────────────────────
+
+  /** The API hosts first, while the click's gesture is live, then the sign-in window. */
+  const connectDropbox = () => {
+    setDropboxConnecting(true); setDropboxError(null);
+    void (async () => {
+      try {
+        const outcome = await ensurePermission({ origins: DROPBOX_ORIGINS });
+        if (outcome !== "granted") {
+          setDropboxError(outcome === "cannot-prompt" ? t("dropbox_err_perms_no_prompt") : t("dropbox_err_perms"));
+          return;
+        }
+        const s = await interactiveDropboxSignIn();
+        setDropboxUser({ email: s.email, displayName: s.displayName, account_id: s.account_id });
+      } catch (err) {
+        setDropboxError(err instanceof Error ? err.message : t("onb_signin_failed"));
+      } finally {
+        setDropboxConnecting(false);
       }
     })();
   };
@@ -1167,6 +1306,7 @@ export default function OnboardingApp() {
           <div style={S.featureList}>
             {[
               [ShieldCheck, "onb_feature_storage"],
+              [Lock, "onb_feature_encryption"],
               [Zap, "onb_feature_instant"],
               [Globe, "onb_feature_browsers"],
               [Boxes, "onb_feature_providers"],
@@ -1208,9 +1348,10 @@ export default function OnboardingApp() {
           <div style={S.backendList}>
             {providerCards(t("locale_bcp47")).map((p) => {
               const on = provider === p.id;
-              // No Google sign-in here at all (Firefox for Android has no identity API): said on
+              // No sign-in window here at all (Firefox for Android has no identity API): said on
               // the card itself, as the unsupported Bookmarks row is, not only once it is picked.
-              const driveOff = p.id === "gdrive" && !DRIVE_AVAILABLE;
+              const driveOff = signInOff(p);
+              const offText = p.backend === "dropbox" ? t("opt_dropbox_unavailable") : t("onb_drive_unavailable");
               return (
                 <div
                   key={p.id}
@@ -1223,7 +1364,7 @@ export default function OnboardingApp() {
                     <ProviderLogo id={p.id} size={18} color={on ? "var(--text-primary)" : "var(--text-secondary)"} />
                     <div>
                       <div style={S.backendName}>{providerLabel(p)}</div>
-                      <div style={S.backendDesc}>{driveOff ? t("onb_drive_unavailable") : t(p.descKey)}</div>
+                      <div style={S.backendDesc}>{driveOff ? offText : t(p.descKey)}</div>
                     </div>
                     <div style={{ ...S.radio, ...(on ? S.radioChecked : {}) }} />
                   </div>
@@ -1258,6 +1399,33 @@ export default function OnboardingApp() {
                           {gdriveError && <div style={S.errorRow}><XCircle size={12} /> {gdriveError}</div>}
                         </>
                       )}
+                    </div>
+                  )}
+
+                  {/* Dropbox: a sign-in, like Drive */}
+                  {on && p.backend === "dropbox" && (
+                    <div style={S.authPanel} onClick={(e) => e.stopPropagation()}>
+                      {dropboxUser ? (
+                        <div style={S.verifiedRow}>
+                          <CheckCircle2 size={14} color="var(--success)" />
+                          <span style={{ color: "var(--success)", fontSize: 14 }}>
+                            <bdi>{dropboxUser.displayName}</bdi>{dropboxUser.email ? ` (${dropboxUser.email})` : ""}
+                          </span>
+                        </div>
+                      ) : driveOff ? (
+                        <div style={S.errorRow}>
+                          <XCircle size={12} /> {offText}
+                        </div>
+                      ) : (
+                        <>
+                          <button style={S.btnGoogle} onClick={(e) => { e.stopPropagation(); connectDropbox(); }} disabled={dropboxConnecting}>
+                            {dropboxConnecting ? <Loader2 size={14} className="spin" /> : <ProviderLogo id="dropbox" size={14} color="#0061FE" />}
+                            {dropboxConnecting ? t("onb_connecting") : t("onb_sign_in_dropbox")}
+                          </button>
+                          {dropboxError && <div style={S.errorRow}><XCircle size={12} /> {dropboxError}</div>}
+                        </>
+                      )}
+                      <div style={hintStyle}>{dropboxFolderHint()}</div>
                     </div>
                   )}
 
@@ -1360,6 +1528,86 @@ export default function OnboardingApp() {
                       >
                         {t("onb_github_token_link")}
                       </a>
+                    </div>
+                  )}
+
+                  {/* Gitea / Forgejo: the instance's address, then GitHub's fields */}
+                  {on && p.backend === "gitea" && (
+                    <div style={S.authPanel} onClick={(e) => e.stopPropagation()}>
+                      <input style={{ ...S.input, fontFamily: "monospace" }}
+                        placeholder="git.example.com" /* an example host, the same in every language */
+                        value={giteaUrl} onChange={(e) => setGiteaUrl(e.target.value)} />
+                      {giteaUrlRefused && (
+                        <div style={S.errorRow} role="alert"><XCircle size={12} style={{ flexShrink: 0 }} /> {t("gitea_err_http")}</div>
+                      )}
+                      <div style={{ position: "relative" }}>
+                        <input
+                          style={{ ...S.input, fontFamily: "monospace", paddingRight: 32 }}
+                          type={showToken ? "text" : "password"}
+                          placeholder={t("opt_gitea_token_label")}
+                          value={giteaToken}
+                          onChange={(e) => setGiteaToken(e.target.value)}
+                        />
+                        <button style={S.eyeBtn} onClick={() => setShowToken(v => !v)}>
+                          {showToken ? <EyeOff size={12} /> : <Eye size={12} />}
+                        </button>
+                      </div>
+                      <input style={{ ...S.input, fontFamily: "monospace" }}
+                        placeholder="username/kesonode-sync"
+                        value={giteaRepo} onChange={(e) => setGiteaRepo(e.target.value)} />
+                      <input style={{ ...S.input, fontFamily: "monospace" }}
+                        placeholder={t("onb_github_branch_placeholder")}
+                        value={giteaBranch} onChange={(e) => setGiteaBranch(e.target.value)} />
+                      {p.noteKey && <div style={hintStyle}>{t(p.noteKey)}</div>}
+                      {giteaBase && isSecureBackendUrl(giteaBase) && (
+                        <a
+                          href={`${giteaBase}/user/settings/applications`}
+                          target="_blank" rel="noreferrer"
+                          style={{ fontSize: 12, color: "var(--text-link)", textDecoration: "none", marginTop: 4, display: "inline-block" }}
+                        >
+                          {t("gitea_token_link")}
+                        </a>
+                      )}
+                    </div>
+                  )}
+
+                  {/* S3-compatible: the endpoint, the bucket, the region (empty follows the
+                      endpoint), and the key pair */}
+                  {on && p.backend === "s3" && (
+                    <div style={S.authPanel} onClick={(e) => e.stopPropagation()}>
+                      <input style={{ ...S.input, fontFamily: "monospace" }}
+                        placeholder="s3.example.com" /* an example host, the same in every language */
+                        spellCheck={false}
+                        value={s3Endpoint} onChange={(e) => setS3Endpoint(e.target.value)} />
+                      {s3EndpointRefused && (
+                        <div style={S.errorRow} role="alert"><XCircle size={12} style={{ flexShrink: 0 }} /> {t("s3_err_http")}</div>
+                      )}
+                      <input style={{ ...S.input, fontFamily: "monospace" }}
+                        placeholder={t("opt_s3_bucket_label")}
+                        spellCheck={false}
+                        value={s3Bucket} onChange={(e) => setS3Bucket(e.target.value)} />
+                      <input style={{ ...S.input, fontFamily: "monospace" }}
+                        placeholder={`${t("opt_region_label")} (${inferS3Region(s3Endpoint)})`}
+                        spellCheck={false}
+                        value={s3Region} onChange={(e) => setS3Region(e.target.value)} />
+                      <input style={{ ...S.input, fontFamily: "monospace" }}
+                        placeholder={t("opt_s3_access_key_label")}
+                        autoComplete="off" spellCheck={false}
+                        value={s3AccessKeyId} onChange={(e) => setS3AccessKeyId(e.target.value)} />
+                      <div style={{ position: "relative" }}>
+                        <input
+                          style={{ ...S.input, fontFamily: "monospace", paddingRight: 32 }}
+                          type={showToken ? "text" : "password"}
+                          placeholder={t("opt_s3_secret_label")}
+                          autoComplete="off"
+                          value={s3SecretAccessKey}
+                          onChange={(e) => setS3SecretAccessKey(e.target.value)}
+                        />
+                        <button style={S.eyeBtn} onClick={() => setShowToken(v => !v)}>
+                          {showToken ? <EyeOff size={12} /> : <Eye size={12} />}
+                        </button>
+                      </div>
+                      {p.noteKey && <div style={hintStyle}>{t(p.noteKey)}</div>}
                     </div>
                   )}
                 </div>
@@ -1797,6 +2045,18 @@ export default function OnboardingApp() {
               })}
             </div>
           )}
+
+          {/* What happened, then what happens next. The counts alone answered "did it
+              work" and left "so am I done?" open; these three are the reassurance, and the
+              last one is the answer to "what if I chose wrong". */}
+          <div style={{ ...S.featureList, marginBottom: 20 }}>
+            {["onb_done_backend", "onb_done_autosync", "onb_done_adjust"].map((key) => (
+              <div key={key} style={S.featureRow}>
+                <CheckCircle2 size={16} color="var(--accent)" style={{ flexShrink: 0 }} />
+                <span style={{ fontSize: 14, color: "var(--text-secondary)" }}>{t(key)}</span>
+              </div>
+            ))}
+          </div>
 
           {/* A sync product whose user never installs it twice does nothing. This is the
               only screen that knows the storage they just chose, so it is the only one

@@ -1,4 +1,4 @@
-import type { IBackend, BackendConfig, DataType, ListedFile, SyncPacket } from "@/lib/types";
+import type { IBackend, BackendConfig, DataType, ListedFile, PeerFile, PeerPull, SyncPacket } from "@/lib/types";
 import { withRetry, withPeerRetry, HttpError, rateLimitMessage } from "@/lib/utils/retry";
 import { logger } from "@/lib/utils/logger";
 import { observedFetch } from "@/lib/utils/server-clock";
@@ -297,7 +297,11 @@ export class GDriveBackend implements IBackend {
     });
   }
 
-  async downloadAll(data_type: DataType, excludeDeviceId?: string): Promise<SyncPacket[]> {
+  /** One listing and download pass, with an optional md5 short circuit. */
+  private async pull(
+    data_type: DataType, excludeDeviceId: string | undefined,
+    known?: Record<string, string>,
+  ): Promise<PeerPull> {
     return withRetry(async () => {
       const folderId = this.folderId ?? (await this.ensureFolder());
       const h = await this.authHeaders();
@@ -309,35 +313,26 @@ export class GDriveBackend implements IBackend {
         ? `name contains '${prefixes[0]}${data_type}_'`
         : `name contains '${data_type}_'`;
       const q = encodeURIComponent(`${nameQuery} and '${folderId}' in parents and trashed=false`);
-      const files = await this.listDriveFiles<{ id: string; name: string }>(
-        q, "id,name,modifiedTime", h, "Drive list failed",
+      const files = await this.listDriveFiles<{ id: string; name: string; md5Checksum?: string }>(
+        q, "id,name,modifiedTime,md5Checksum", h, "Drive list failed",
         { orderBy: "modifiedTime desc", cache: "no-store" },
       );
-      if (!files.length) return [];
-      // Every peer file (newest first), minus our own, and at most ONE file per device.
-      //
-      // Both filters are about Drive in particular. `contains` is a loose token match, the
-      // reason listFiles below narrows to a real startsWith, so a name that merely shares
-      // the words can answer this query. A restore point is rejected later by the checksum
-      // guard, but only after being downloaded and complained about, once per sync. And
-      // Drive keys files by id, not by name, so one folder can legitimately hold
-      // two files called konode_<type>_<device>.json: an upload that created where it
-      // should have patched, or two writes racing. This list is newest-first by
-      // modifiedTime, so a device's first sighting is its current file and any later one is
-      // a stale copy. Untouched, that copy came back as a SECOND peer for the same device
-      // and, folded in last, was the one that won. The device-keyed caches now refuse an
-      // older entry on their own, but a stale bookmark tree has no business being merged in
-      // the first place, and neither has the download it costs.
+      if (!files.length) return { fetched: [], unchanged: [] };
+      // Newest first, one file per device: Drive can hold two files with the same name,
+      // and the older one must never win the fold as a second peer.
       const seen = new Set<string>();
-      const peers: Array<{ id: string; name: string }> = [];
+      const fetched: PeerPull["fetched"] = [];
+      const unchanged: PeerFile[] = [];
       for (const f of files) {
         const deviceId = f.name ? peerDeviceIdFromName(f.name, data_type) : null;
         if (!deviceId || deviceId === excludeDeviceId || seen.has(deviceId)) continue;
         seen.add(deviceId);
-        peers.push(f);
-      }
-      const packets: SyncPacket[] = [];
-      for (const f of peers) {
+        // A Drive md5 is over the bytes: equal means equal content.
+        const file: PeerFile = { device_id: deviceId, marker: f.md5Checksum || null, exact: true };
+        if (known && file.marker && known[deviceId] === file.marker) {
+          unchanged.push(file);
+          continue;
+        }
         let r: Response;
         try {
           r = await withPeerRetry(async () => {
@@ -348,8 +343,6 @@ export class GDriveBackend implements IBackend {
             return res;
           });
         } catch (err) {
-          // Record it too: the engine turns this into a visible ERROR rather than a
-          // "Synced" status with one device missing from the merge.
           const detail = err instanceof HttpError
             ? `HTTP ${err.status}`
             : err instanceof Error ? err.message : String(err);
@@ -361,17 +354,25 @@ export class GDriveBackend implements IBackend {
           continue;
         }
         try {
-          packets.push(JSON.parse(await r.text()) as SyncPacket);
+          fetched.push({ packet: JSON.parse(await r.text()) as SyncPacket, file });
         } catch {
-          // Not merely "unreadable this time": uploadIfChanged on the owner skips a
-          // re-upload while its checksum matches, so a file that is corrupt at rest stays
-          // corrupt. Recording it is what stops a permanent, silent divergence.
           this.failedPeers.push(`${f.name} (unreadable JSON)`);
           logger.warn("GDrive.downloadAll", `Skipping unreadable sync file: ${f.name}`);
         }
       }
-      return packets;
+      return { fetched, unchanged };
     });
+  }
+
+  async downloadAll(data_type: DataType, excludeDeviceId?: string): Promise<SyncPacket[]> {
+    return (await this.pull(data_type, excludeDeviceId)).fetched.map((f) => f.packet);
+  }
+
+  /** Skip a peer whose md5Checksum is the one this device last read. */
+  async downloadChanged(
+    data_type: DataType, excludeDeviceId: string, known: Record<string, string>
+  ): Promise<PeerPull> {
+    return this.pull(data_type, excludeDeviceId, known);
   }
 
   private async findFileId(name: string, folderId: string, h: HeadersInit): Promise<string | null> {

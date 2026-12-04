@@ -321,6 +321,7 @@ describe("Drive HTTP ETag conditional writes", () => {
         },
         body: '{"labels":{}}',
         cache: "no-store",
+        signal: expect.anything(),
       },
     ]);
   });

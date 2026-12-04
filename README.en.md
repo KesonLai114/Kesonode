@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  Bookmarks · Open tabs · History · Extension list &nbsp;•&nbsp; Google Drive · GitHub · WebDAV &nbsp;•&nbsp; Optional end-to-end encryption
+  Bookmarks · Open tabs · History · Extension list &nbsp;•&nbsp; Google Drive · Dropbox · GitHub · Gitea · WebDAV · S3 &nbsp;•&nbsp; Optional end-to-end encryption
 </p>
 
 <p align="center">
@@ -30,15 +30,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/hero-en.png" alt="Kesonode overview illustration: bookmarks, open tabs, history and extension list synced to Google Drive, GitHub or WebDAV, with optional end-to-end encryption" width="100%">
+  <img src="docs/hero-en.png" alt="Kesonode overview illustration: bookmarks, open tabs, history and extension list synced to Google Drive, Dropbox, GitHub, Gitea, WebDAV or S3-compatible storage, with optional end-to-end encryption" width="100%">
 </p>
 
 ---
 
 Kesonode keeps your bookmarks, open tabs, history, and installed-extension list in sync
 across your browsers, but instead of routing everything through a company's servers,
-it writes to **storage you already own**: your Google Drive, a GitHub repository, or
-any WebDAV server.
+it writes to **storage you already own**: your Google Drive or Dropbox, a GitHub
+repository, your own Gitea / Forgejo instance, any S3-compatible bucket, or any WebDAV
+server.
 
 There's no Kesonode account to create and no Kesonode server to trust. Your data goes
 straight from your browser to the place you picked, and your credentials never leave
@@ -47,8 +48,8 @@ provider can't read it.
 
 ## Why Kesonode
 
-- **Your storage, your rules.** Pick Google Drive, GitHub, or WebDAV. Delete your data
-  any time, straight from the provider.
+- **Your storage, your rules.** Pick Google Drive, Dropbox, GitHub, Gitea / Forgejo,
+  S3-compatible storage, or WebDAV. Delete your data any time, straight from the provider.
 - **No server, no telemetry.** Kesonode operates nothing in the middle. There's nothing
   to log, sell, or breach, because we never see your data.
 - **Optional end-to-end encryption.** AES-256-GCM, chosen explicitly during setup. On
@@ -79,9 +80,15 @@ prefer this device, always prefer the other, or resolve it yourself from the pop
 
 | Backend | Auth | Notes |
 |---------|------|-------|
-| **Google Drive** | One-time sign-in | Scoped to `drive.file`, so Kesonode only ever touches the files it creates. |
+| **Google Drive** | One-time sign-in | Scoped to `drive.file`, so Kesonode only ever touches the files it creates. Building it yourself needs your own OAuth client. |
+| **Dropbox** | One-time sign-in | An App folder app: files go only into `Apps/Kesonode`, and the app token can't see anything outside it. Building it yourself needs your own App folder app. |
 | **GitHub** | Fine-grained token | Point it at a single private repository. |
+| **Gitea / Forgejo** | Access token + instance address | Your own Git service. The API is shaped like GitHub's but the settings are separate: a token typed on the Gitea card is never sent to GitHub. |
+| **S3 / S3-compatible** | Access key + Secret key | Amazon S3, MinIO, RustFS, Cloudflare R2, Backblaze B2, Wasabi and others. Self-hosted servers use path-style addressing (`server/bucket`) by default, and an empty region follows the endpoint. |
 | **WebDAV** | Username + password | Presets fill in the address for Nextcloud / ownCloud, pCloud, Koofr, Fastmail, and Nutstore (坚果云), which works from mainland China where Google Drive can't be reached. **WebDAV (other)** takes Synology, kDrive, or any standard WebDAV server. |
+
+Every backend is ordinary file storage with no way to notify a device, so devices
+discover each other's changes by pulling on a schedule.
 
 ## How Kesonode compares
 
@@ -95,7 +102,7 @@ to storage you already have.
 | | Kesonode | floccus | Built-in sync |
 |---|---|---|---|
 | **What syncs** | Bookmarks, open tabs with their groups, history, extension list | Bookmarks, or open tabs (one per profile) | Bookmarks, tabs, history, passwords, settings and more |
-| **Where it is stored** | Google Drive, GitHub, WebDAV | Nextcloud Bookmarks, WebDAV, Git, Google Drive, Dropbox, Linkwarden, Karakeep | The browser maker's servers |
+| **Where it is stored** | Google Drive, Dropbox, GitHub, Gitea, WebDAV, S3-compatible | Nextcloud Bookmarks, WebDAV, Git, Google Drive, Dropbox, Linkwarden, Karakeep | The browser maker's servers |
 | **Mixes Chromium and Firefox** | Yes | Yes | No, each syncs only with itself |
 | **On phones** | Firefox for Android: open tabs and the extension list | Android and iOS apps, with your bookmarks inside the app | Everything, in the browser's own app |
 | **End-to-end encryption** | Optional, on every backend | Optional, on WebDAV, Google Drive and Dropbox | Firefox and Brave always. Chrome only with a sync passphrase |
@@ -132,11 +139,11 @@ you had in mind. Picking one system for bookmarks is the simple answer.
   encrypted files sit on storage others can read, so a passphrase is guessable
   *offline*. The 600k-round derivation makes each guess slow, a new passphrase must
   be 12+ characters, and the generated key (recommended) is effectively unguessable.
-- **Credentials stay local.** Access tokens, GitHub tokens, WebDAV passwords, and your
-  encryption passphrase live only in the browser's own extension storage
-  (`storage.local`) on your device and are
-  never uploaded. (That store isn't encrypted at rest, so a fine-grained GitHub token
-  and a dedicated WebDAV app password are good habits.)
+- **Credentials stay local.** Access tokens, GitHub / Gitea tokens, S3 key pairs, WebDAV
+  passwords, and your encryption passphrase live only in the browser's own extension
+  storage (`storage.local`) on your device and are never uploaded. (That store isn't
+  encrypted at rest, so a fine-grained GitHub token, a bucket-scoped S3 key, and a
+  dedicated WebDAV app password are good habits.)
 - **Integrity checks.** Every payload carries a SHA-256 checksum that's verified on
   download before anything is imported.
 - **Least privilege.** `history`, `tabs`, and `management` are requested only when you
@@ -171,8 +178,9 @@ you had in mind. Picking one system for bookmarks is the simple answer.
   Chromium browsers, so a Firefox install joins a group that is already running. In Zen,
   only the workspace in front shares its open tabs ([why](TROUBLESHOOTING.md#zen)).
   A temporary add-on has to be loaded again after each browser restart.
-- **Firefox for Android**: open tabs and the extension list, on GitHub or WebDAV storage.
-  Firefox for Android gives extensions no bookmarks, history or Google sign-in
+- **Firefox for Android**: open tabs and the extension list, on any backend that needs no
+  browser sign-in (GitHub, Gitea, S3-compatible, WebDAV). Firefox for Android gives
+  extensions no bookmarks, history or Google / Dropbox sign-in
   ([details](TROUBLESHOOTING.md#firefox-for-android)).
 
 > On non-Chrome Chromium browsers, Google Drive sign-in uses the OAuth PKCE flow
@@ -242,8 +250,10 @@ unpacked**, and select `dist/`. After any rebuild, click ↻ reload on the exten
 **Firefox:** open `about:debugging` → **This Firefox** → **Load Temporary Add-on** and
 pick `dist-firefox/manifest.json`.
 
-> Building the Google Drive backend yourself requires your own Google OAuth client
-> (scope `drive.file`). GitHub and WebDAV need no setup beyond your own credentials.
+> Building the Google Drive or Dropbox backend yourself requires your own OAuth client
+> (scope `drive.file` for Drive, App folder access for Dropbox, injected at build time via
+> `VITE_GOOGLE_CLIENT_SECRET` / `VITE_DROPBOX_APP_KEY`). GitHub, Gitea, S3 and WebDAV need
+> no setup beyond your own credentials.
 
 ### Publishing a release (maintainers)
 
@@ -298,7 +308,7 @@ corrupt deletion log from wiping your tree.
 Settings → Cloud & encryption → Compatibility decides where this device publishes. **Every device
 in one sync group must pick the same mode** — the folder is where devices find each other.
 
-| Mode | Folder (WebDAV/GitHub · Google Drive) | Files |
+| Mode | Folder (WebDAV/GitHub/Gitea/S3 · Google Drive/Dropbox) | Files |
 |------|---------------------------------------|-------|
 | **Upstream** (default) | `konode` · `Konode` | writes and reads `konode_*` |
 | **Own file names** | `konode` · `Konode` | writes `kesonode_*`, reads both prefixes |
@@ -332,10 +342,16 @@ That's the whole list. History, open tabs and the extension list have no instant
 they travel on the scheduled pull. Starting the browser doesn't sync by itself either: it
 re-arms the schedule, and the first pull arrives on the next tick.
 
-Why the receiving side waits at all: Drive, GitHub and WebDAV are ordinary file storage
-with no way to tell a device that something changed, so Kesonode has to go and look. 30
-seconds is also the fastest a browser will run an extension's background timer, whichever
-backend you pick, so that's the floor rather than a setting we're being cautious with.
+**Pause sync** in the popup stops the first two — the scheduled pull and the
+sync-on-change upload — for as long as you leave it on, which is what you want on a metered
+connection or while you sort out a conflict by hand. **Sync now** still works while paused,
+so a manual sync is always one click away.
+
+Why the receiving side waits at all: every backend — Drive, Dropbox, Git, S3, WebDAV — is
+ordinary file storage with no way to tell a device that something changed, so Kesonode has
+to go and look. 30 seconds is also the fastest a browser will run an extension's background
+timer, whichever backend you pick, so that's the floor rather than a setting we're being
+cautious with.
 
 ## Why there's no password sync
 
@@ -347,16 +363,19 @@ use a dedicated manager like [Bitwarden](https://bitwarden.com),
 
 ## Roadmap
 
-- **Shipped**: bookmarks / sessions / history / extension-list sync · Google Drive +
-  GitHub + WebDAV · WebDAV provider presets, Nutstore (坚果云) included · multi-device
-  merge · per-item conflict resolution · opt-in E2EE · Drive OAuth refresh (PKCE) ·
+- **Shipped**: bookmarks / sessions / history / extension-list sync · six backends
+  (Google Drive + Dropbox + GitHub + Gitea / Forgejo + S3-compatible + WebDAV) and WebDAV
+  provider presets, Nutstore (坚果云) included · multi-device
+  merge · per-item conflict resolution · opt-in E2EE · Drive OAuth refresh (PKCE) · Dropbox
+  OAuth refresh (PKCE) ·
   cross-browser extension matching · bookmarks kept out of sync · tab groups in sessions ·
   three compatibility modes · **translated interface** (English, Hungarian, German,
   Spanish, Italian, Russian, Chinese (Simplified and Traditional)) · settings import /
   export with a versioned backup format · conflicts that show what differs before you
   choose · a blocked deletion that lists the bookmarks it would remove · device list
-  with last-upload age, browser engine and an INACTIVE mark.
-- **Next**: the reading list · more backends (Dropbox, S3-compatible, OneDrive) ·
+  with last-upload age, browser engine and an INACTIVE mark · **send to device** ·
+  **pause automatic sync**.
+- **Next**: the reading list · more backends (OneDrive) ·
   faster history sync · more languages (Japanese, Estonian, Arabic).
 - **Later**: right-to-left languages · incremental diff for very large bookmark trees ·
   diffs between restore points.

@@ -25,9 +25,12 @@ const sessionStore = new Map();
 let bmSeq = 100;
 let alarmStore = new Map();
 let bmNodes = new Map();
+// Opera/Vivaldi leave what remove() was given in a Trash root (see __setTrash). null: no Trash.
+let bmTrash = null;
 
 function resetBookmarks(roots) {
   bmSeq = 100;
+  bmTrash = null;
   bmNodes = new Map();
   bmNodes.set("0", { id: "0", parentId: undefined, title: "", index: 0 });
   const defaults = [
@@ -35,8 +38,8 @@ function resetBookmarks(roots) {
     { id: "2", title: "Other bookmarks", folderType: "other" },
     { id: "3", title: "Mobile bookmarks", folderType: "mobile" },
   ];
-  (roots ?? defaults).forEach(({ id, title, folderType, syncing }, i) =>
-    bmNodes.set(id, { id, parentId: "0", title, index: i, folderType, syncing })
+  (roots ?? defaults).forEach(({ id, title, folderType, syncing, trash }, i) =>
+    bmNodes.set(id, { id, parentId: "0", title, index: i, folderType, syncing, trash })
   );
 }
 resetBookmarks();
@@ -51,8 +54,11 @@ resetBookmarks();
 let histEntries = new Map();
 const histApi = {
   __engine: "firefox",
-  search: ({ maxResults } = {}) =>
-    Promise.resolve([...histEntries.values()].slice(0, maxResults ?? Infinity)),
+  search: ({ maxResults, startTime, endTime } = {}) =>
+    Promise.resolve([...histEntries.values()]
+      .filter((h) => (startTime === undefined || h.lastVisitTime >= startTime) &&
+        (endTime === undefined || h.lastVisitTime < endTime))
+      .slice(0, maxResults ?? Infinity)),
   addUrl: ({ url, visitTime }) => {
     // Chrome validates `details` STRICTLY and throws on an unknown property. It does not
     // quietly ignore visitTime, which the handler assumed for a long time — so on Chromium
@@ -217,6 +223,37 @@ function bmRepack(parentId) {
   bmChildren(parentId).forEach((s, i) => { s.index = i; });
 }
 
+/** Is `id` the Trash or somewhere inside it? */
+function bmInTrash(id) {
+  for (let n = bmNodes.get(id); n; n = bmNodes.get(n.parentId)) if (n.id === bmTrash) return true;
+  return false;
+}
+
+/** Opera's remove: into the Trash first, with the old folder re-packed. */
+function bmToTrash(id) {
+  const n = bmNodes.get(id);
+  if (!n) return Promise.reject(new Error("Can't find bookmark for id."));
+  const from = n.parentId;
+  for (const s of bmChildren(bmTrash)) s.index = (s.index ?? 0) + 1;
+  n.parentId = bmTrash;
+  n.index = 0;
+  if (from) bmRepack(from);
+  return Promise.resolve();
+}
+
+/** Delete the whole subtree: into the Trash first on Opera/Vivaldi, for real once it is there. */
+function bmDeleteTree(id) {
+  if (bmTrash && !bmInTrash(id)) return bmToTrash(id);
+  const parentId = bmNodes.get(id)?.parentId;
+  const collect = (pid) => {
+    for (const c of bmChildren(pid)) { collect(c.id); bmNodes.delete(c.id); }
+  };
+  collect(id);
+  bmNodes.delete(id);
+  if (parentId) bmRepack(parentId);
+  return Promise.resolve();
+}
+
 function bmBuild(id) {
   const n = bmNodes.get(id);
   const node = { id: n.id, parentId: n.parentId, title: n.title, dateAdded: n.dateAdded, index: n.index };
@@ -225,6 +262,7 @@ function bmBuild(id) {
   // could not see Edge's renumbered roots (#66) — root resolution reads these first.
   if (n.folderType !== undefined) node.folderType = n.folderType;
   if (n.syncing !== undefined) node.syncing = n.syncing;
+  if (n.trash !== undefined) node.trash = n.trash;
   if (typeof n.url === "string") node.url = n.url;
   else node.children = bmChildren(id).map((c) => bmBuild(c.id));
   return node;
@@ -255,21 +293,16 @@ function makeBookmarks() {
       return Promise.resolve(bmBuild(id));
     },
     remove: (id) => {
+      if (bmTrash && !bmInTrash(id)) {
+        if (bmChildren(id).length) return Promise.reject(new Error("Can't remove non-empty folder (use recursive to force)."));
+        return bmToTrash(id);
+      }
       const parentId = bmNodes.get(id)?.parentId;
       bmNodes.delete(id);
       if (parentId) bmRepack(parentId);
       return Promise.resolve();
     },
-    removeTree: (id) => {
-      const parentId = bmNodes.get(id)?.parentId;
-      const collect = (pid) => {
-        for (const c of bmChildren(pid)) { collect(c.id); bmNodes.delete(c.id); }
-      };
-      collect(id);
-      bmNodes.delete(id);
-      if (parentId) bmRepack(parentId);
-      return Promise.resolve();
-    },
+    removeTree: (id) => bmDeleteTree(id),
     move: (id, dest) => {
       const n = bmNodes.get(id);
       if (n && dest) {
@@ -309,6 +342,8 @@ function makeBookmarks() {
     // `__engine`): Edge after its id renumbering, a managed root, an account + local
     // pair. Clears every bookmark, so call it before seeding. Reset per test as usual.
     __setRoots: (roots) => resetBookmarks(roots),
+    // Call after __setRoots, which resets it (Opera's Trash).
+    __setTrash: (id) => { bmTrash = id ?? null; },
   };
 }
 

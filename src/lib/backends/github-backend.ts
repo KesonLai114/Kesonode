@@ -1,4 +1,4 @@
-import type { IBackend, BackendConfig, DataType, SyncPacket } from "@/lib/types";
+import type { IBackend, BackendConfig, BackendType, DataType, PeerFile, PeerPull, SyncPacket } from "@/lib/types";
 import { withRetry, withPeerRetry, HttpError, defaultShouldRetry, rateLimitMessage } from "@/lib/utils/retry";
 import { logger } from "@/lib/utils/logger";
 import { observedFetch } from "@/lib/utils/server-clock";
@@ -23,8 +23,33 @@ export function normalizeRepoSlug(input: string | undefined): string {
     .replace(/^\/+|\/+$/g, "");
 }
 
+/**
+ * What a repository's own metadata says about whether it is empty: true empty, false not,
+ * null when only the branch list can tell. GitHub names a default branch even for an empty
+ * repository (`default_branch: "main"` with no commits), so that field alone no longer
+ * answers it; Gitea and Forgejo carry `empty`.
+ */
+export function emptyFromMetadata(repo: { empty?: boolean; default_branch?: string | null }): boolean | null {
+  if (repo.empty === true || !repo.default_branch) return true;
+  if (repo.empty === false) return false;
+  return null;
+}
+
+/** The settings block a git forge backend reads: GitHub's, or Gitea's minus its `url`. */
+export interface ForgeSettings {
+  token?: string;
+  repo?: string;
+  branch?: string;
+  path?: string;
+}
+
+/**
+ * The GitHub contents API backend, and the base of `GiteaBackend` (Gitea and Forgejo,
+ * whose contents API is shaped like GitHub's). What differs per forge lives in the
+ * overridable members below; everything under them is shared.
+ */
 export class GitHubBackend implements IBackend {
-  readonly type = "github" as const;
+  readonly type: BackendType = "github" as const;
   /** Peer files this sync could not read; the engine surfaces these as a visible problem. */
   readonly failedPeers: string[] = [];
   /**
@@ -39,7 +64,7 @@ export class GitHubBackend implements IBackend {
    */
   rateLimited = false;
 
-  constructor(private config: BackendConfig) {}
+  constructor(protected config: BackendConfig) {}
 
   /** Is this response GitHub saying "over your rate limit" rather than "not allowed"? */
   private isRateLimited(res: Response): boolean {
@@ -70,23 +95,42 @@ export class GitHubBackend implements IBackend {
   }
 
   isConfigured(): boolean {
-    const gh = this.config.github;
-    return !!(gh?.token && gh?.repo);
+    const s = this.settings;
+    return !!(s?.token && s?.repo);
   }
 
-  private get gh() {
-    if (!this.config.github?.token) throw new Error("GitHub token not configured");
-    return this.config.github;
+  // ── What differs per forge. GitHub's answers here; GiteaBackend overrides them. ──
+
+  /** The name the log lines and error messages use. */
+  protected get forgeName(): string { return "GitHub"; }
+  /** Where `/user` and `/repos/…` live, without a trailing slash. */
+  protected get api(): string { return GITHUB_API; }
+  protected get settings(): ForgeSettings | undefined { return this.config.github; }
+  /** May `GET /user` refuse the token while the repository still works? */
+  protected get userCheckOptional(): boolean { return false; }
+  /** Anything wrong with the settings before a request is made, or null. */
+  protected settingsProblem(): string | null { return null; }
+
+  /** Every public operation's first step: never let a bad address carry the token. */
+  private assertSettings(): void {
+    const problem = this.settingsProblem();
+    if (problem) throw new Error(problem);
   }
 
-  private get branch(): string { return this.gh.branch ?? "main"; }
-  private get path(): string { return this.gh.path ?? folderPath(); }
+  protected get forge(): ForgeSettings {
+    const s = this.settings;
+    if (!s?.token) throw new Error(`${this.forgeName} token not configured`);
+    return s;
+  }
+
+  protected get branch(): string { return this.forge.branch ?? "main"; }
+  protected get path(): string { return this.forge.path ?? folderPath(); }
   /** `owner/repo`, tolerant of a pasted URL / `.git` suffix / trailing slash. */
-  private get repoSlug(): string { return normalizeRepoSlug(this.gh.repo); }
+  protected get repoSlug(): string { return normalizeRepoSlug(this.forge.repo); }
 
-  private headers(): HeadersInit {
+  protected headers(): HeadersInit {
     return {
-      Authorization: `Bearer ${this.gh.token}`,
+      Authorization: `Bearer ${this.forge.token}`,
       "Content-Type": "application/json",
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
@@ -99,16 +143,43 @@ export class GitHubBackend implements IBackend {
    *  or branch containing a space, `#` or `%` produced a different URL than the one meant
    *  (the fragment swallowed everything after `#`), so the folder looked empty and a
    *  restore point looked absent. */
-  private contentsUrl(path: string, branch?: string): string {
+  protected contentsUrl(path: string, branch?: string): string {
     const encoded = path.split("/").map(encodeURIComponent).join("/");
-    const base = `${GITHUB_API}/repos/${this.repoSlug}/contents/${encoded}`;
+    const base = `${this.api}/repos/${this.repoSlug}/contents/${encoded}`;
     return branch === undefined ? base : `${base}?ref=${encodeURIComponent(branch)}`;
   }
 
+  /** How a file's BYTES are read. GitHub answers the contents URL with them for `raw`;
+   *  Gitea ignores that and needs the repo's raw endpoint instead. */
+  protected rawRequest(filePath: string): { url: string; headers: Record<string, string> } {
+    return {
+      url: this.contentsUrl(filePath, this.branch),
+      headers: { ...(this.headers() as Record<string, string>), Accept: "application/vnd.github.raw+json" },
+    };
+  }
+
+  /** GitHub's contents API creates and updates with the same PUT. Gitea creates with POST. */
+  protected writeMethod(_sha: string | null): "PUT" | "POST" { return "PUT"; }
+
+  /** A write that lost a race on our own file: re-read the `sha` and try again. */
+  protected isWriteConflict(status: number): boolean { return status === 409; }
+
+  /** What a 403 on the repository usually means for this forge's tokens. */
+  protected get noAccessHint(): string {
+    return "For Fine-grained tokens: ensure Contents → Read & Write is enabled.";
+  }
+
+  /** The likely cause when the first commit of an empty repository is refused. */
+  protected get cannotWriteHint(): string {
+    return "The token likely doesn't have Contents: write on this repository.";
+  }
+
   async connect(): Promise<void> {
-    if (!this.gh.token) throw new Error("No token configured");
-    if (!this.gh.repo) throw new Error("No repository configured");
-    logger.info("GitHub connected", this.gh.repo ?? "");
+    if (!this.forge.token) throw new Error("No token configured");
+    if (!this.forge.repo) throw new Error("No repository configured");
+    const problem = this.settingsProblem();
+    if (problem) throw new Error(problem);
+    logger.info(`${this.forgeName} connected`, this.forge.repo ?? "");
   }
 
   async disconnect(): Promise<void> {}
@@ -117,7 +188,7 @@ export class GitHubBackend implements IBackend {
     // Ensure repo is initialized before first upload
     await this.ensureRepoInitialized();
 
-    const branch = this.gh.branch ?? "main";
+    const branch = this.branch;
     const filename = `${this.path}/${packetFileName(packet.data_type, packet.device_id)}`;
     // Same UTF-8-then-base64 as before, via the shared helper — the old
     // btoa(unescape(encodeURIComponent(…))) idiom is byte-identical but leans on
@@ -139,21 +210,22 @@ export class GitHubBackend implements IBackend {
 
         const res = await observedFetch(
           this.contentsUrl(filename),
-          { method: "PUT", headers: this.headers(), body: JSON.stringify(body) }
+          { method: this.writeMethod(sha), headers: this.headers(), body: JSON.stringify(body) }
         );
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          throw this.httpError(res, `GitHub upload failed: ${res.status}. ${err.message ?? ""}`);
+          throw this.httpError(res, `${this.forgeName} upload failed: ${res.status}. ${err.message ?? ""}`);
         }
 
-        logger.info("GitHub.upload", `${packet.data_type} → ${filename}`);
+        logger.info(`${this.forgeName}.upload`, `${packet.data_type} → ${filename}`);
       },
       {
         // A 409 here is a stale-SHA conflict on our *own* file — retry it (with
-        // backoff, re-reading the SHA) on top of the default transient set.
+        // backoff, re-reading the SHA) on top of the default transient set. Gitea says
+        // 422 for the same thing, so the predicate is per forge.
         maxAttempts: 5,
         shouldRetry: (e) =>
-          defaultShouldRetry(e) || (e instanceof HttpError && e.status === 409),
+          defaultShouldRetry(e) || (e instanceof HttpError && this.isWriteConflict(e.status)),
       }
     );
   }
@@ -162,17 +234,21 @@ export class GitHubBackend implements IBackend {
 
   private async ensureRepoInitialized(): Promise<void> {
     if (this.repoInitialized) return;
+    // Before ANY request: a plain http:// Gitea instance would otherwise carry the token
+    // on the first call, which is the one thing this check exists to prevent.
+    const problem = this.settingsProblem();
+    if (problem) throw new Error(problem);
 
     const repoRes = await observedFetch(
-      `${GITHUB_API}/repos/${this.repoSlug}`,
+      `${this.api}/repos/${this.repoSlug}`,
       { headers: this.headers() }
     );
 
     if (!repoRes.ok) {
       throw new Error(
         repoRes.status === 404
-          ? `Repository '${this.repoSlug}' not found. Create it on GitHub first.`
-          : `GitHub repo check failed: ${repoRes.status}`
+          ? `Repository '${this.repoSlug}' not found. Create it on ${this.forgeName} first.`
+          : `${this.forgeName} repo check failed: ${repoRes.status}`
       );
     }
 
@@ -186,10 +262,11 @@ export class GitHubBackend implements IBackend {
       );
     }
 
-    // If repo is empty (no commits), initialize it
-    if (!repoData.default_branch) {
-      const initRes = await observedFetch(`${GITHUB_API}/repos/${this.repoSlug}/contents/README.md`, {
-        method: "PUT",
+    // If repo is empty (no commits), initialize it. A named default branch is NOT proof
+    // it has commits: GitHub gives brand-new empty repos one too.
+    if (await this.isRepoEmpty(repoData)) {
+      const initRes = await observedFetch(`${this.api}/repos/${this.repoSlug}/contents/README.md`, {
+        method: this.writeMethod(null),
         headers: this.headers(),
         body: JSON.stringify({
           message: "chore: initialize Kesonode sync repository",
@@ -203,18 +280,31 @@ export class GitHubBackend implements IBackend {
         }),
       });
       // The result was thrown away, and `repoInitialized` was set regardless. A token
-      // without Contents: write fails HERE, where we know exactly what went wrong — but
+      // without write access fails HERE, where we know exactly what went wrong — but
       // the error surfaced later as an unexplained upload failure instead, once per data
       // type, with nothing pointing at the real cause.
       if (!initRes.ok) {
         throw this.httpError(
           initRes,
-          `Couldn't initialize '${this.repoSlug}': writing the first commit failed (HTTP ${initRes.status}). The token likely doesn't have Contents: write on this repository.`
+          `Couldn't initialize '${this.repoSlug}': writing the first commit failed (HTTP ${initRes.status}). ${this.cannotWriteHint}`
         );
       }
     }
 
     this.repoInitialized = true;
+  }
+
+  /** Empty only when the branch LIST is empty — never infer it from the configured branch. */
+  private async isRepoEmpty(repo: { empty?: boolean; default_branch?: string | null }): Promise<boolean> {
+    const known = emptyFromMetadata(repo);
+    if (known !== null) return known;
+    const res = await observedFetch(`${this.api}/repos/${this.repoSlug}/branches?per_page=1`, {
+      headers: this.headers(),
+      cache: "no-store",
+    });
+    if (!res.ok) throw new HttpError(res.status, `Branch check failed (HTTP ${res.status})`);
+    const branches: unknown = await res.json();
+    return Array.isArray(branches) && branches.length === 0;
   }
 
   private async getFileSHA(path: string, branch: string): Promise<string | null> {
@@ -244,6 +334,7 @@ export class GitHubBackend implements IBackend {
    *  instead of silently overwritten. Returns false on 409/422 — someone got there first,
    *  and the caller re-reads and merges again. */
   async putFileIfVersion(name: string, content: string, version: string | null): Promise<boolean> {
+    this.assertSettings();
     await this.ensureRepoInitialized();
     const filename = `${this.path}/${name}`;
     const body: Record<string, unknown> = {
@@ -251,22 +342,27 @@ export class GitHubBackend implements IBackend {
     };
     if (version) body.sha = version;
     const res = await observedFetch(this.contentsUrl(filename), {
-      method: "PUT", headers: this.headers(), body: JSON.stringify(body),
+      method: this.writeMethod(version), headers: this.headers(), body: JSON.stringify(body),
     });
     // 409: the sha we named is no longer the current one. 422 with NO sha is the same
     // fact — the file exists, someone created it since we looked. A 422 WITH a sha means
     // GitHub refused for an unrelated reason (content too large, unreadable encoding),
     // which no amount of re-reading and merging can fix: surface it instead of reporting
     // a lost race after four doomed attempts.
-    if (res.status === 409 || (res.status === 422 && !version)) return false;
+    if (this.isWriteConflict(res.status) || (res.status === 422 && !version)) return false;
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw this.httpError(res, `GitHub putFile failed: ${res.status}. ${err.message ?? ""}`);
+      throw this.httpError(res, `${this.forgeName} putFile failed: ${res.status}. ${err.message ?? ""}`);
     }
     return true;
   }
 
-  async downloadAll(data_type: DataType, excludeDeviceId?: string): Promise<SyncPacket[]> {
+  /** One listing and download pass, with an optional blob-sha short circuit. */
+  private async pull(
+    data_type: DataType, excludeDeviceId: string | undefined,
+    known?: Record<string, string>,
+  ): Promise<PeerPull> {
+    this.assertSettings();
     return withRetry(async () => {
       const res = await observedFetch(
         this.contentsUrl(this.path, this.branch),
@@ -276,52 +372,61 @@ export class GitHubBackend implements IBackend {
       // transient/real error — throw so withRetry retries it and a persistent failure
       // surfaces, instead of silently masquerading as "no peers" (which would hide the
       // peers' data and let this device overwrite the group with its own).
-      if (res.status === 404) return [];
+      if (res.status === 404) return { fetched: [], unchanged: [] };
       if (!res.ok) throw this.httpError(res, `GitHub list failed: ${res.status}`);
-      const files: Array<{ name: string }> = await res.json();
-      const matches = files.filter(f =>
-        isPeerFileName(f.name, data_type) &&
-        !(excludeDeviceId && peerDeviceIdFromName(f.name, data_type) === excludeDeviceId)
-      );
-      // Fetch each via the authenticated Contents API (Accept: raw); the public
-      // download_url is unauthenticated and 404s/HTMLs on private repos.
-      const packets: SyncPacket[] = [];
-      for (const m of matches) {
+      const files: Array<{ name: string; sha?: string }> = await res.json();
+      const fetched: PeerPull["fetched"] = [];
+      const unchanged: PeerFile[] = [];
+      for (const m of files) {
+        if (!isPeerFileName(m.name, data_type)) continue;
+        const deviceId = peerDeviceIdFromName(m.name, data_type);
+        if (!deviceId) continue;
+        if (excludeDeviceId && deviceId === excludeDeviceId) continue;
+        // The git blob sha is a hash of the bytes: equal means equal content.
+        const file: PeerFile = { device_id: deviceId, marker: m.sha ?? null, exact: true };
+        if (known && file.marker && known[deviceId] === file.marker) {
+          unchanged.push(file);
+          continue;
+        }
         let r: Response;
         try {
           r = await withPeerRetry(async () => {
-            const res = await observedFetch(
-              this.contentsUrl(`${this.path}/${m.name}`, this.branch),
-              { headers: { ...this.headers(), Accept: "application/vnd.github.raw+json" }, cache: "no-store" }
-            );
+            const raw = this.rawRequest(`${this.path}/${m.name}`);
+            const res = await observedFetch(raw.url, { headers: raw.headers, cache: "no-store" });
             if (!res.ok) throw this.httpError(res, `HTTP ${res.status}`);
             return res;
           });
         } catch (err) {
-          // Record it too: the engine turns this into a visible ERROR rather than a
-          // "Synced" status with one device missing from the merge.
           const detail = err instanceof HttpError
             ? `HTTP ${err.status}`
             : err instanceof Error ? err.message : String(err);
           this.failedPeers.push(`${m.name} (${detail})`);
           logger.warn(
-            "GitHub.downloadAll",
+            `${this.forgeName}.downloadAll`,
             `Couldn't download ${m.name} (${detail}) — that device is left out of this sync`
           );
           continue;
         }
         try {
-          packets.push(JSON.parse(await r.text()) as SyncPacket);
+          fetched.push({ packet: JSON.parse(await r.text()) as SyncPacket, file });
         } catch {
-          // Recorded, not just logged: the owner skips a re-upload while its checksum
-          // still matches, so a file that is corrupt at rest never rewrites itself. Left
-          // silent it became a permanent divergence that reported "Synced".
           this.failedPeers.push(`${m.name} (unreadable JSON)`);
-          logger.warn("GitHub.downloadAll", `Skipping unreadable sync file: ${m.name}`);
+          logger.warn(`${this.forgeName}.downloadAll`, `Skipping unreadable sync file: ${m.name}`);
         }
       }
-      return packets;
+      return { fetched, unchanged };
     });
+  }
+
+  async downloadAll(data_type: DataType, excludeDeviceId?: string): Promise<SyncPacket[]> {
+    return (await this.pull(data_type, excludeDeviceId)).fetched.map((f) => f.packet);
+  }
+
+  /** Skip a peer whose blob sha is the one this device last read. */
+  async downloadChanged(
+    data_type: DataType, excludeDeviceId: string, known: Record<string, string>
+  ): Promise<PeerPull> {
+    return this.pull(data_type, excludeDeviceId, known);
   }
 
   async putFile(name: string, content: string): Promise<void> {
@@ -334,23 +439,23 @@ export class GitHubBackend implements IBackend {
         const body: Record<string, unknown> = { message: `snapshot: ${name}`, content: encoded, branch: this.branch };
         if (sha) body.sha = sha;
         const res = await observedFetch(this.contentsUrl(filename), {
-          method: "PUT", headers: this.headers(), body: JSON.stringify(body),
+          method: this.writeMethod(sha), headers: this.headers(), body: JSON.stringify(body),
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          throw this.httpError(res, `GitHub putFile failed: ${res.status}. ${err.message ?? ""}`);
+          throw this.httpError(res, `${this.forgeName} putFile failed: ${res.status}. ${err.message ?? ""}`);
         }
       },
-      { maxAttempts: 5, shouldRetry: (e) => defaultShouldRetry(e) || (e instanceof HttpError && e.status === 409) }
+      { maxAttempts: 5, shouldRetry: (e) => defaultShouldRetry(e) || (e instanceof HttpError && this.isWriteConflict(e.status)) }
     );
   }
 
+  /** One file's bytes, or null when it is absent. */
   async getFile(name: string): Promise<string | null> {
+    this.assertSettings();
     return withRetry(async () => {
-      const res = await observedFetch(
-        this.contentsUrl(`${this.path}/${name}`, this.branch),
-        { headers: { ...this.headers(), Accept: "application/vnd.github.raw+json" }, cache: "no-store" }
-      );
+      const raw = this.rawRequest(`${this.path}/${name}`);
+      const res = await observedFetch(raw.url, { headers: raw.headers, cache: "no-store" });
       if (res.status === 404) return null;
       if (!res.ok) throw this.httpError(res, `GitHub getFile failed: ${res.status}`);
       return res.text();
@@ -358,6 +463,7 @@ export class GitHubBackend implements IBackend {
   }
 
   async listFiles(prefix: string): Promise<string[]> {
+    this.assertSettings();
     return withRetry(async () => {
       const res = await observedFetch(
         this.contentsUrl(this.path, this.branch),
@@ -371,6 +477,7 @@ export class GitHubBackend implements IBackend {
   }
 
   async deleteFile(name: string): Promise<void> {
+    this.assertSettings();
     const filename = `${this.path}/${name}`;
     await withRetry(async () => {
       const sha = await this.getFileSHA(filename, this.branch);
@@ -386,37 +493,48 @@ export class GitHubBackend implements IBackend {
 
   async testConnection(): Promise<{ ok: boolean; message: string }> {
     try {
-      if (!this.gh.token) return { ok: false, message: "No token. Paste a Personal Access Token or Fine-grained token" };
+      if (!this.forge.token) return { ok: false, message: "No token. Paste a Personal Access Token or Fine-grained token" };
+      const settingsProblem = this.settingsProblem();
+      if (settingsProblem) return { ok: false, message: settingsProblem };
 
       // Verify token works. `no-store` matters beyond the obvious: this response is also
       // the clock measurement's ping, and a cached Date is minutes old.
-      const userRes = await observedFetch(`${GITHUB_API}/user`, { headers: this.headers(), cache: "no-store" });
-      if (userRes.status === 429) return { ok: false, message: rateLimitMessage("GitHub") };
-      if (!userRes.ok) {
+      const userRes = await observedFetch(`${this.api}/user`, { headers: this.headers(), cache: "no-store" });
+      if (userRes.status === 429) return { ok: false, message: rateLimitMessage(this.forgeName) };
+      // A Gitea token scoped to the repository alone is refused here and still syncs, so
+      // there it only costs the name in the result.
+      const userSkipped = userRes.status === 403 && this.userCheckOptional && !!this.forge.repo;
+      if (!userRes.ok && !userSkipped) {
+        // Gitea can refuse `/user` to a token scoped to one repository while that
+        // repository works perfectly, so for a forge that says so the repo check below
+        // is the real test.
         return {
           ok: false,
           message: userRes.status === 401
             ? "Invalid token. Check it hasn't expired"
-            : `Token check failed (HTTP ${userRes.status})`,
+            : userRes.status === 404
+              ? `No ${this.forgeName} API at ${this.api}. Check the address.`
+              : `Token check failed (HTTP ${userRes.status})`,
         };
       }
-      const user = await userRes.json();
+      const user: { login?: string } = userSkipped ? {} : await userRes.json();
+      const who = user.login ? `@${user.login}` : "Token accepted";
 
-      if (!this.gh.repo) return { ok: true, message: `Signed in as @${user.login}. Set a repository below` };
+      if (!this.forge.repo) return { ok: true, message: `${user.login ? `Signed in as @${user.login}` : who}. Set a repository below` };
 
       // Check repo access (also a clock measurement: never answer from the HTTP cache)
-      const repoRes = await observedFetch(`${GITHUB_API}/repos/${this.repoSlug}`, { headers: this.headers(), cache: "no-store" });
+      const repoRes = await observedFetch(`${this.api}/repos/${this.repoSlug}`, { headers: this.headers(), cache: "no-store" });
 
       if (repoRes.status === 404) {
         return {
           ok: false,
-          message: `Repository '${this.repoSlug}' not found. Create it on GitHub (private) then retry.`,
+          message: `Repository '${this.repoSlug}' not found. Create it on ${this.forgeName} (private) then retry.`,
         };
       }
       if (repoRes.status === 403) {
         return {
           ok: false,
-          message: `No access to '${this.repoSlug}'. For Fine-grained tokens: ensure Contents → Read & Write is enabled.`,
+          message: `No access to '${this.repoSlug}'. ${this.noAccessHint}`,
         };
       }
       if (!repoRes.ok) {
@@ -430,7 +548,7 @@ export class GitHubBackend implements IBackend {
           message: `'${repo.full_name}' is a public repository. Your synced data would be visible to everyone. Use a private repo.`,
         };
       }
-      const isEmpty = !repo.default_branch;
+      let isEmpty = emptyFromMetadata(repo) === true;
 
       // Verify the BRANCH as well. A typo here passed this test and then 404'd on every
       // upload — and 404 isn't retried, so the sync failed permanently while the test
@@ -439,21 +557,27 @@ export class GitHubBackend implements IBackend {
       if (!isEmpty) {
         const branch = this.branch;
         const brRes = await observedFetch(
-          `${GITHUB_API}/repos/${this.repoSlug}/branches/${encodeURIComponent(branch)}`,
+          `${this.api}/repos/${this.repoSlug}/branches/${encodeURIComponent(branch)}`,
           { headers: this.headers() }
         );
         if (brRes.status === 404) {
-          return {
-            ok: false,
-            message: `Branch '${branch}' doesn't exist in ${repo.full_name}. Its default branch is '${repo.default_branch}'.`,
-          };
+          // GitHub names a default branch even for an empty repo. A 404 on the configured
+          // branch is only a typo if the repository actually has commits.
+          isEmpty = await this.isRepoEmpty(repo);
+          if (!isEmpty) {
+            return {
+              ok: false,
+              message: `Branch '${branch}' doesn't exist in ${repo.full_name}. Its default branch is '${repo.default_branch}'.`,
+            };
+          }
+        } else if (!brRes.ok) {
+          return { ok: false, message: `Branch check failed (HTTP ${brRes.status})` };
         }
-        if (!brRes.ok) return { ok: false, message: `Branch check failed (HTTP ${brRes.status})` };
       }
 
       return {
         ok: true,
-        message: `@${user.login} → ${repo.full_name}${isEmpty ? " (empty repo, will initialize on first sync)" : ` (${this.branch})`}`,
+        message: `@${user.login || this.forgeName} → ${repo.full_name}${isEmpty ? " (empty repo, will initialize on first sync)" : ` (${this.branch})`}`,
       };
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : "Connection failed" };

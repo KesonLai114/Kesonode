@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { importSession, exportCurrentTabs } from "@/lib/handlers/tabs-handler";
 import { RESTORE_PENDING_MS } from "@/lib/session-restore";
 import { getSingleTabOpenLimit, setSingleTabOpenLimit } from "@/lib/utils/storage";
+import { KEYS } from "@/lib/utils/storage";
 import { resetCapabilityCache } from "@/lib/utils/capabilities";
 import type { SyncSession } from "@/lib/types";
 
@@ -131,12 +132,28 @@ describe("restoring a session lands in the window you're already in", () => {
     expect(windowsFake.__created()).toEqual([]); // the assertion the old test was missing
   });
 
-  it("brings pinned tabs back pinned", async () => {
+  it("brings pinned tabs back pinned when Settings asks for them", async () => {
     // The url-array form of windows.create has no way to carry this, so it was lost.
+    await chrome.storage.local.set({ [KEYS.SETTINGS]: { restore_pinned_tabs: true } });
     await importSession(withPinned(["https://a.com/", "https://b.com/"], [1]));
 
     const tabs = await chrome.tabs.query({});
     expect(tabs.map((t) => t.pinned)).toEqual([false, true]);
+  });
+
+  // The default, and the reason the setting exists at all: a peer's pinned tabs are its own
+  // app tabs (mail, a calendar), so they came back beside the identical tab pinned here.
+  it("leaves the pinned ones out by default", async () => {
+    await importSession(withPinned(["https://mail.example/inbox/1", "https://a.com/"], [0]));
+
+    expect((await chrome.tabs.query({})).map((t) => t.url)).toEqual(["https://a.com/"]);
+  });
+
+  it("leaves them out when settings stored by an older build have no answer", async () => {
+    await chrome.storage.local.set({ [KEYS.SETTINGS]: { device_id: "here" } });
+    await importSession(withPinned(["https://mail.example/inbox/1", "https://a.com/"], [0]));
+
+    expect((await chrome.tabs.query({})).map((t) => t.url)).toEqual(["https://a.com/"]);
   });
 
   it("doesn't open a window for a single-tab session on a blocking engine", async () => {

@@ -5,8 +5,8 @@ import { logger } from "@/lib/utils/logger";
 import { canonicalUrlKey, isSafeContentUrl, isSensitiveUrl } from "@/lib/utils/url";
 import { browser } from "@/lib/utils/ext";
 import { assertDataTypeApi, isIOS, tabGroupSupport } from "@/lib/utils/capabilities";
-import { getSingleTabOpenLimit, setSingleTabOpenLimit } from "@/lib/utils/storage";
-import { openTabUrls, rememberOpened, tabsToRestore } from "@/lib/session-restore";
+import { getRestorePinnedTabs, getSingleTabOpenLimit, setSingleTabOpenLimit } from "@/lib/utils/storage";
+import { openTabUrls, rememberOpened, restorableTabs, tabsToRestore } from "@/lib/session-restore";
 
 // ─── Export Current Tabs ──────────────────────────────────────────────────
 
@@ -138,9 +138,16 @@ export async function importSession(session: SyncSession): Promise<number> {
   });
   // Only what is not open here yet, so a second restore of a session that has grown opens
   // the new tabs instead of every tab again (see lib/session-restore).
-  const missing = tabsToRestore(safe, await openTabUrls(await browser.tabs.query({})));
-  if (safe.length && !missing.length) {
-    logger.event("importSession", `All ${safe.length} tabs from "${session.label}" are already open`);
+  //
+  // The pinned ones are dropped first unless the setting says otherwise: they are usually
+  // the device's own app tabs, and they came back beside the identical tab pinned here.
+  const restorable = restorableTabs(safe, await getRestorePinnedTabs());
+  if (restorable.length < safe.length) {
+    logger.event("importSession", `Leaving out ${safe.length - restorable.length} pinned tab(s), as set in Settings`);
+  }
+  const missing = tabsToRestore(restorable, await openTabUrls(await browser.tabs.query({})));
+  if (restorable.length && !missing.length) {
+    logger.event("importSession", `All ${restorable.length} tabs from "${session.label}" are already open`);
     return 0;
   }
   const openable = missing.slice(0, MAX_RESTORE_TABS);

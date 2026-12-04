@@ -7,8 +7,8 @@ _Last updated: November 13, 2026_
 Kesonode is a browser extension that syncs your own browser data to storage **you
 control**. We do not run any servers, we do not have a database, and we never
 receive your data. Everything you sync goes directly from your browser to the
-storage backend **you** choose and sign in to (Google Drive, GitHub, or a WebDAV
-server). We don't track you, show ads, or use analytics.
+storage backend **you** choose and sign in to (Google Drive, Dropbox, GitHub, your own
+Gitea / Forgejo server, S3-compatible storage, or a WebDAV server). We don't track you, show ads, or use analytics.
 
 In plain terms: **your data stays yours.** Kesonode is the pipe, not the destination.
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ensureSyncAlarm, SYNC_ALARM } from "@/lib/utils/alarms";
+import { ensureSyncAlarm, periodicSyncWanted, changeSyncWanted, SYNC_ALARM } from "@/lib/utils/alarms";
 
 // MV3 recreates the service worker for every event it listens for — a popup opening, a
 // message, a bookmark change — and init() runs once per worker lifetime. Setup used to
@@ -54,5 +54,29 @@ describe("ensureSyncAlarm", () => {
   it("floors the period at the platform minimum of 30s", async () => {
     await ensureSyncAlarm(5); // 5s would be 0.083 min
     expect((await alarm())?.periodInMinutes).toBe(0.5);
+  });
+});
+
+// Pause (#89) holds both automatic triggers WITHOUT changing the two switches underneath,
+// so the rule has to be decided in one place: the worker's start, a settings save and the
+// alarm itself all ask these.
+describe("pause", () => {
+  const base = { auto_sync: true, sync_on_change: true, enabled_types: ["bookmarks"] as never[] };
+
+  it("parks the periodic pull, and resumes it when unpaused", () => {
+    expect(periodicSyncWanted({ ...base, sync_paused: true })).toBe(false);
+    expect(periodicSyncWanted({ ...base, sync_paused: false })).toBe(true);
+    // Absent means not paused: a settings blob from an older build keeps syncing.
+    expect(periodicSyncWanted({ auto_sync: true })).toBe(true);
+    // Auto sync off is still off, paused or not.
+    expect(periodicSyncWanted({ auto_sync: false, sync_paused: false })).toBe(false);
+  });
+
+  it("parks the bookmark-change burst, but not because bookmarks were switched off", () => {
+    expect(changeSyncWanted({ ...base, sync_paused: true })).toBe(false);
+    expect(changeSyncWanted({ ...base, sync_paused: false })).toBe(true);
+    expect(changeSyncWanted({ ...base, sync_on_change: false })).toBe(false);
+    expect(changeSyncWanted({ ...base, enabled_types: ["history"] as never[] })).toBe(false);
+    expect(changeSyncWanted({ sync_on_change: true, enabled_types: [] })).toBe(false); // no types at all
   });
 });

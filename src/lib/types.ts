@@ -3,7 +3,7 @@ import type { RootKind } from "@/lib/utils/bookmark-roots";
 // ─── Core Types ────────────────────────────────────────────────────────────
 
 export type DataType = "bookmarks" | "history" | "sessions" | "extensions";
-export type BackendType = "gdrive" | "webdav" | "github";
+export type BackendType = "gdrive" | "webdav" | "github" | "gitea" | "dropbox" | "s3";
 export type SyncStatus = "idle" | "syncing" | "success" | "error" | "conflict";
 export type ConflictStrategy = "lww" | "prefer-local" | "prefer-remote" | "manual";
 /**
@@ -327,6 +327,18 @@ export interface CreatedRecord {
 }
 
 /**
+ * The peer's date for a bookmark a merge created here. The browser stamps a copy with NOW;
+ * a deletion on the peer is compared against that copy's dateAdded, so without the peer's
+ * original date a deletion just before the copy lost and the bookmark came back.
+ */
+export interface MergeDateRecord {
+  id: string;
+  url: string;
+  dateAdded: number; // epoch ms, the peer's
+  at: number;        // epoch ms, when the merge created it; expires with the tombstone TTL
+}
+
+/**
  * A bookmark a PEER's deletion removed here, for the mass-delete guard's window (#41).
  *
  * The guard used to judge each merge on its own, so a deletion that arrived in several
@@ -461,6 +473,47 @@ export interface RemoteExtensionEntry {
   extensions: SyncExtension[];
 }
 
+// ─── Sent tabs (#92) ──────────────────────────────────────────────────────
+// Kesonode has no server, so a sent tab travels through the user's own storage: each
+// device publishes `konode_sent_<device_id>.json` (namespace depends on compat mode —
+// see compat/protocol.ts), the receiver lists the id in its own file, and the sender
+// then drops it. A tab therefore arrives on the receiver's NEXT sync.
+
+/** A tab one device sent to another. Travels in the sender's `…_sent_<id>.json`. */
+export interface SentTab {
+  id: string;
+  /** The receiving device's id. */
+  to: string;
+  url: string;
+  title?: string;
+  /** Epoch ms. */
+  sent_at: number;
+}
+
+/** What a device publishes about sent tabs, inside the (optionally encrypted) payload. */
+export interface SentTabsPayload {
+  /** Tabs this device sent that the receiver has not confirmed yet. */
+  sent: SentTab[];
+  /** Ids of tabs this device opened, so their senders can drop them. */
+  received: string[];
+}
+
+/** The file itself: the same envelope as a sync packet, minus the data type. */
+export interface SentTabsFile {
+  version: "1.0";
+  device_id: string;
+  device_label?: string | null;
+  checksum: string;
+  encrypted: boolean;
+  payload: string;
+}
+
+/** A device this one can send a tab to: one whose build publishes a sent-tabs file. */
+export interface SendTarget {
+  device_id: string;
+  label: string | null;
+}
+
 export interface BackendConfig {
   type: BackendType;
   label: string;
@@ -482,6 +535,36 @@ export interface BackendConfig {
     repo?: string; // "owner/repo"
     branch?: string;
     path?: string; // subfolder in repo, default "konode"
+  };
+  // Gitea / Forgejo: the GitHub block plus the instance address. A block of its own, not
+  // a base URL on GitHub's, so switching cards can never send one forge's token to the other.
+  gitea?: {
+    url?: string; // the instance, e.g. "https://git.example.com" (a subpath install keeps its path)
+    token?: string;
+    repo?: string; // "owner/repo"
+    branch?: string;
+    path?: string; // subfolder in repo, default "konode"
+  };
+  // Dropbox: no fields to type, the sign-in is the setup. `account` is the account id the
+  // device signed in with (`dbid:…`), written at sign-in. It is in the config so the
+  // destination tag changes with the account, and a device moved to another Dropbox
+  // re-uploads into it instead of trusting checksums recorded for the old one.
+  dropbox?: {
+    account?: string;
+  };
+  // S3 and S3-compatible storage: Amazon S3, MinIO, RustFS, Cloudflare R2, Backblaze B2,
+  // Wasabi. Signed with SigV4 (s3-sigv4.ts); see s3-backend.ts for how an endpoint, the
+  // bucket and path-style addressing become a URL.
+  s3?: {
+    endpoint?: string; // e.g. "https://s3.example.com"; empty means Amazon S3 in `region`
+    region?: string; // empty means the one the endpoint implies, else "us-east-1"
+    bucket?: string;
+    prefix?: string; // the folder in the bucket, default "konode"; "" is the bucket's root
+    accessKeyId?: string;
+    secretAccessKey?: string;
+    // host/bucket rather than bucket.host. Unset means on for a custom endpoint and off for
+    // Amazon S3, which is what each expects.
+    pathStyle?: boolean;
   };
 }
 
@@ -528,6 +611,15 @@ export interface SyncSettings {
   excluded_bookmarks?: BookmarkExclusion[];
   auto_sync: boolean;
   sync_on_change: boolean;       // trigger sync immediately on bookmark change
+  /**
+   * Whether restoring a session opens that session's PINNED tabs too.
+   *
+   * Off by default, and absent means off: pinned tabs are usually a device's own app tabs
+   * (mail, a calendar), whose addresses drift as they are used, so a restore used to open
+   * them again beside the identical tab already pinned here. Read straight from storage by
+   * `getRestorePinnedTabs()` so the worker can answer it without minting a device id.
+   */
+  restore_pinned_tabs?: boolean;
   notifications_enabled: boolean;
   debug_mode: boolean;
   // E2EE (opt-in) — wired into the sync engine; see src/lib/crypto/encryption.ts
@@ -546,6 +638,18 @@ export interface SyncSettings {
    * Every device in a sync group must pick the same mode. See src/lib/compat/protocol.ts.
    */
   compat_mode?: "upstream" | "isolated" | "standalone";
+  /**
+   * Whether "Send to device" sits in the browser's right-click menu. Device-local, like
+   * every setting. The popup's paper-plane icon is not affected. Optional: absent, as in
+   * settings stored by an older build, means on.
+   */
+  send_context_menu?: boolean;
+  /**
+   * Automatic sync is parked by the user (popup Pause). It holds BOTH automatic triggers —
+   * the periodic alarm and the bookmark-change burst — while `Sync now` keeps working and
+   * local edits are still recorded. Optional: absent means not paused.
+   */
+  sync_paused?: boolean;
   /**
    * Local change guard (lib/sync/change-guard.ts). When on, a bookmark tree that keeps
    * changing by a large amount across consecutive cycles has its upload held until it
@@ -972,6 +1076,16 @@ export interface IBackend {
   // newest-first by packet timestamp (`orderPeersByTime`), so backends may return
   // files in any order (e.g. directory-listing order).
   downloadAll(data_type: DataType, excludeDeviceId?: string): Promise<SyncPacket[]>;
+  // The same pull, minus the peers whose file has not changed since this device last read
+  // it. `known` maps a peer's device id to the change marker its file's listing carried
+  // then; a peer whose listing still carries that marker is reported in `unchanged` and
+  // not downloaded. Optional so a test backend may implement downloadAll alone, and the
+  // engine then downloads everything as it always did.
+  downloadChanged?(
+    data_type: DataType,
+    excludeDeviceId: string,
+    known: Record<string, string>
+  ): Promise<PeerPull>;
   /**
    * Peer files downloadAll could not read, as short descriptions. A backend skips such a
    * peer on purpose (one unreadable file must not stop the whole sync), but the engine
@@ -1034,6 +1148,33 @@ export interface IBackend {
   deleteFile(name: string): Promise<void>;
 }
 
+/**
+ * A peer file the listing named, with what the listing said about its version.
+ *
+ * WebDAV's ETag is not exact: many servers build it from the modification time and size,
+ * so a rewrite of the same length inside the second it was read keeps the same ETag. The
+ * engine trusts such a marker only after a read taken well after it was first listed.
+ */
+export interface PeerFile {
+  device_id: string;
+  marker: string | null;
+  exact: boolean;
+}
+
+export interface PeerPull {
+  /** Peers downloaded this time, each with its file as the listing described it. */
+  fetched: Array<{ packet: SyncPacket; file: PeerFile }>;
+  /** Peers whose listing marker equals the `known` one: listed, not downloaded. */
+  unchanged: PeerFile[];
+}
+
+/** The device id in a `konode_<type>_<device>.json` name, or null when it is not one. */
+export function peerDeviceId(name: string, data_type: DataType): string | null {
+  const prefix = `konode_${data_type}_`;
+  if (!name.startsWith(prefix) || !name.endsWith(".json")) return null;
+  return name.slice(prefix.length, -".json".length) || null;
+}
+
 export interface ListedFile {
   name: string;
   /** epoch ms, or null when the listing gave no parseable time for this file */
@@ -1084,6 +1225,7 @@ export interface SnapshotMeta {
 
 export type ExtensionMessage =
   | { type: "SYNC_NOW"; payload?: { data_type?: DataType } }
+  | { type: "SEND_TAB"; payload: { to: string; url: string; title?: string } }
   | { type: "GET_STATE" }
   // When the periodic alarm will next fire, as epoch milliseconds (null when automatic sync
   // is off). Read from the ALARM, not from `last_sync + interval`: a manual sync does not

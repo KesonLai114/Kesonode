@@ -2895,5 +2895,200 @@
   },
   "opt_direction_reask": {
     "message": "重新選擇同步方向"
+  },
+  "popup_pause": {
+    "message": "暫停自動同步"
+  },
+  "popup_resume": {
+    "message": "繼續"
+  },
+  "popup_paused_hint": {
+    "message": "自動同步已暫停。繼續之前，只有「立即同步」會進行同步。"
+  },
+  "popup_status_paused": {
+    "message": "已暫停"
+  },
+  "provider_gdrive_hint": {
+    "message": "Google 帳戶"
+  },
+  "provider_dropbox_desc": {
+    "message": "同步到你 Dropbox 裡一個專屬的資料夾。Kesonode 看不到其他任何內容，存取權杖只會留在這台裝置上。"
+  },
+  "provider_dropbox_hint": {
+    "message": "Dropbox 帳戶"
+  },
+  "opt_dropbox_unavailable": {
+    "message": "這個瀏覽器無法使用 Dropbox 登入。請選擇其他選項。"
+  },
+  "onb_sign_in_dropbox": {
+    "message": "使用 Dropbox 登入"
+  },
+  "opt_dropbox_folder_hint": {
+    "message": "Kesonode 會把檔案放在你 Dropbox 的 $FOLDER$，無法開啟這個資料夾以外的任何東西。",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Apps/Konode"
+      }
+    }
+  },
+  "dropbox_err_perms": {
+    "message": "Kesonode 需要連到 Dropbox 的權限。請在瀏覽器詢問時允許，然後再試一次。"
+  },
+  "dropbox_err_perms_no_prompt": {
+    "message": "這個瀏覽器沒辦法顯示權限提示，所以 Kesonode 無法請求連到 Dropbox 的存取權。請到瀏覽器擴充功能設定裡 Kesonode 的權限頁面授予，然後再試一次。"
+  },
+  "provider_nextcloud_hint": {
+    "message": "你自己的伺服器"
+  },
+  "provider_pcloud_hint": {
+    "message": "歐盟或美國區域"
+  },
+  "provider_koofr_hint": {
+    "message": "Koofr 帳戶"
+  },
+  "provider_fastmail_hint": {
+    "message": "Fastmail 帳戶"
+  },
+  "provider_jianguoyun_hint": {
+    "message": "堅果雲帳戶"
+  },
+  "provider_github_hint": {
+    "message": "私人儲存庫"
+  },
+  "provider_gitea_desc": {
+    "message": "你的同步資料放在你自己的 Gitea 或 Forgejo 伺服器上的一個私人儲存庫裡，Kesonode 透過存取權杖存取它。"
+  },
+  "provider_gitea_hint": {
+    "message": "你自己的 Git 伺服器"
+  },
+  "provider_gitea_note": {
+    "message": "在你的伺服器上的「設定 → 應用程式」建立權杖，並把 repository 權限設為讀寫。接著在瀏覽器詢問時，允許 Kesonode 連到你的伺服器。"
+  },
+  "opt_gitea_token_label": {
+    "message": "存取權杖"
+  },
+  "gitea_token_link": {
+    "message": "在你的伺服器上建立存取權杖 →"
+  },
+  "gitea_err_http": {
+    "message": "Kesonode 不會透過 http:// 連線到 Gitea 或 Forgejo 伺服器，因為每次請求都會以未加密的方式送出你的存取權杖。請改用 https:// 網址。http:// 只適用於這台電腦上的伺服器（localhost）。"
+  },
+  "gitea_err_perms": {
+    "message": "Kesonode 需要連到你 Gitea 或 Forgejo 伺服器的權限。請在瀏覽器詢問時允許，然後再試一次。"
+  },
+  "gitea_err_perms_no_prompt": {
+    "message": "這個瀏覽器沒辦法顯示權限提示，所以 Kesonode 無法請求連到你 Gitea 或 Forgejo 伺服器的存取權。請到瀏覽器擴充功能設定裡 Kesonode 的權限頁面授予，然後再試一次。"
+  },
+  "gitea_err_bad_url": {
+    "message": "請輸入你的伺服器位址，例如 git.example.com。"
+  },
+  "provider_s3_label": {
+    "message": "S3 相容儲存空間"
+  },
+  "provider_s3_desc": {
+    "message": "你的同步資料放在 Amazon S3 或其他 S3 相容服務（例如 MinIO、RustFS、Cloudflare R2、Backblaze B2 或 Wasabi）的儲存貯體裡，Kesonode 透過存取金鑰存取它。"
+  },
+  "provider_s3_hint": {
+    "message": "MinIO, R2, B2, Wasabi"
+  },
+  "provider_s3_note": {
+    "message": "請先建立儲存貯體：Kesonode 不會自動建立。給存取金鑰在其中列出、讀取、寫入和刪除物件的權限；使用 Amazon S3 時請把「端點」留空。接著在瀏覽器詢問時，允許 Kesonode 連到你的伺服器。"
+  },
+  "opt_s3_endpoint_label": {
+    "message": "端點"
+  },
+  "opt_s3_bucket_label": {
+    "message": "儲存貯體"
+  },
+  "opt_s3_access_key_label": {
+    "message": "存取金鑰 ID"
+  },
+  "opt_s3_secret_label": {
+    "message": "私密存取金鑰"
+  },
+  "opt_s3_prefix_label": {
+    "message": "路徑前綴"
+  },
+  "opt_s3_path_style_label": {
+    "message": "路徑樣式存取"
+  },
+  "opt_s3_path_style_desc": {
+    "message": "以 伺服器/儲存貯體 而不是 儲存貯體.伺服器 的形式連到儲存貯體。MinIO、RustFS 等自架伺服器需要開啟，Amazon S3 需要關閉。"
+  },
+  "s3_err_http": {
+    "message": "Kesonode 不會透過 http:// 連線到 S3 伺服器，因為你的同步資料和簽署過的請求都會以未加密的方式傳送。請改用 https:// 網址。http:// 只適用於這台電腦上的伺服器（localhost）。"
+  },
+  "s3_err_perms": {
+    "message": "Kesonode 需要連到你 S3 伺服器的權限。請在瀏覽器詢問時允許，然後再試一次。"
+  },
+  "s3_err_perms_no_prompt": {
+    "message": "這個瀏覽器沒辦法顯示權限提示，所以 Kesonode 無法請求連到你 S3 伺服器的存取權。請到瀏覽器擴充功能設定裡 Kesonode 的權限頁面授予，然後再試一次。"
+  },
+  "s3_err_bad_settings": {
+    "message": "請填寫儲存貯體和兩組金鑰，並檢查端點：應為 s3.example.com 這類網址，使用 Amazon S3 時留空。"
+  },
+  "provider_webdav_hint": {
+    "message": "任何 WebDAV 伺服器"
+  },
+  "onb_feature_encryption": {
+    "message": "可選用的端對端加密，在後面的步驟設定。"
+  },
+  "opt_drive_unavailable_short": {
+    "message": "此瀏覽器無法使用"
+  },
+  "onb_done_backend": {
+    "message": "儲存空間已成功連線"
+  },
+  "onb_done_autosync": {
+    "message": "同步會在背景自動執行"
+  },
+  "onb_done_adjust": {
+    "message": "你隨時可以更改設定"
+  },
+  "webdav_err_http": {
+    "message": "Kesonode 不會透過 http:// 連線到 WebDAV 伺服器，因為每次請求都會以未加密的方式送出你的使用者名稱和密碼。請改用 https:// 網址。http:// 只適用於這台電腦上的伺服器（localhost）。"
+  },
+  "opt_unsaved_changes": {
+    "message": "這一頁或其他設定頁有尚未儲存的變更，儲存時會一併套用。"
+  },
+  "opt_test_connection": {
+    "message": "測試連線"
+  },
+  "opt_restore_pinned_label": {
+    "message": "還原固定分頁"
+  },
+  "opt_restore_pinned_desc": {
+    "message": "固定分頁通常是各裝置自己的，例如郵件或行事曆，因此還原時會略過它們。開啟後，它們也會一併開啟，並保持固定。"
+  },
+  "opt_paused_label": {
+    "message": "同步已暫停"
+  },
+  "opt_paused_desc": {
+    "message": "已在對話方塊中暫停。「變更時同步」和「自動同步」會等到你繼續。「立即同步」仍然可用。"
+  },
+  "opt_send_menu_label": {
+    "message": "在右鍵選單中顯示「傳送到裝置」"
+  },
+  "opt_send_menu_desc": {
+    "message": "在網頁或連結上按右鍵時顯示「傳送到裝置」。無論是否開啟，對話方塊中的紙飛機按鈕都可以使用。"
+  },
+  "popup_send_done": {
+    "message": "已傳送到 $DEVICE$。它會在該裝置下次同步時開啟。",
+    "placeholders": {
+      "device": {
+        "content": "$1",
+        "example": "Laptop"
+      }
+    }
+  },
+  "popup_send_later": {
+    "message": "無法連線到你的儲存空間，分頁將隨下次同步傳送。"
+  },
+  "send_menu_title": {
+    "message": "傳送到裝置"
+  },
+  "popup_send_label": {
+    "message": "傳送此分頁"
   }
 }

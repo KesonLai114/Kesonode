@@ -90,3 +90,51 @@ describe("GitHub: initializing an empty repository", () => {
     expect(puts.find((p) => String(p.message).includes("initialize"))?.branch).toBe("main");
   });
 });
+
+// GitHub names a default branch even on a brand-new empty repo. Reading that as "has
+// commits" made Test connection fail with "Branch 'main' doesn't exist. Its default
+// branch is 'main'." and skipped the first commit at sync.
+describe("GitHub: an empty repository that names a default branch", () => {
+  function repoWithBranches(branches: string[]): Array<{ url: string; method: string; body?: Record<string, unknown> }> {
+    const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      const c = { url: String(url), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined };
+      calls.push(c);
+      const answer = (status: number, json: unknown = {}) => Promise.resolve({
+        ok: status >= 200 && status < 300, status,
+        json: () => Promise.resolve(json), text: () => Promise.resolve(JSON.stringify(json)),
+      } as Response);
+      const path = new URL(c.url).pathname;
+      if (c.method !== "GET") return answer(201);
+      if (path === "/user") return answer(200, { login: "owner" });
+      if (path === "/repos/owner/repo") return answer(200, { private: true, full_name: "owner/repo", default_branch: "main" });
+      if (path === "/repos/owner/repo/branches") return answer(200, branches.map((name) => ({ name })));
+      const branch = path.match(/^\/repos\/owner\/repo\/branches\/(.+)$/);
+      if (branch) return branches.includes(decodeURIComponent(branch[1])) ? answer(200, { name: branch[1] }) : answer(404);
+      return answer(404);
+    });
+    return calls;
+  }
+
+  it("passes Test connection, saying the first sync initializes the repo", async () => {
+    repoWithBranches([]);
+    const r = await new GitHubBackend(cfg()).testConnection();
+    expect(r.ok).toBe(true);
+    expect(r.message).toMatch(/empty repo, will initialize on first sync/);
+  });
+
+  it("still names a mistyped branch when the repo has commits", async () => {
+    repoWithBranches(["main"]);
+    const r = await new GitHubBackend(cfg("mian")).testConnection();
+    expect(r).toEqual({ ok: false, message: "Branch 'mian' doesn't exist in owner/repo. Its default branch is 'main'." });
+  });
+
+  it("makes the first commit on the configured branch at the first sync", async () => {
+    const calls = repoWithBranches([]);
+    await new GitHubBackend(cfg("sync")).upload({
+      version: "1.0", device_id: "d1", timestamp: "2026-11-23T10:00:00.000Z",
+      data_type: "bookmarks", checksum: "a".repeat(64), encrypted: false, payload: "[]",
+    });
+    expect(calls.some((c) => c.method === "PUT" && c.body?.branch === "sync" && String(c.body.message).includes("initialize"))).toBe(true);
+  });
+});

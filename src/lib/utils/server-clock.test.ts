@@ -302,7 +302,10 @@ describe("reading the storage's clock off a response", () => {
     expect(back).toBe(res);
     expect(s.samples).toBe(1);
     expect(s.lo).toBeLessThanOrEqual(90_000);
-    expect(fetch).toHaveBeenCalledWith("https://storage.example/", { method: "GET", cache: "no-store" });
+    // The timeout wrapper adds its AbortSignal; the freshness flag stays exactly as before.
+    expect(fetch).toHaveBeenCalledWith("https://storage.example/", expect.objectContaining({
+      method: "GET", cache: "no-store", signal: expect.anything(),
+    }));
 
     await setServerClockState(defaultServerClockState());
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null)));

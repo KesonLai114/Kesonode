@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { withRetry, HttpError } from "@/lib/utils/retry";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { withRetry, HttpError, timedFetch, ResponseTimeoutError, RESPONSE_TIMEOUT_MS } from "@/lib/utils/retry";
 
 describe("withRetry", () => {
   it("returns immediately on success", async () => {
@@ -77,5 +77,49 @@ describe("withRetry", () => {
     });
     expect(out).toBe("ok");
     expect(recovering).toHaveBeenCalledTimes(2);
+  });
+});
+
+// A server that took the request and never answered held the sync, and every later tick
+// that saw "Already syncing", for as long as the worker lived.
+describe("timedFetch", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  function hangingFetch() {
+    return vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    }));
+  }
+
+  it("gives up on a server that never answers, and names it", async () => {
+    vi.stubGlobal("fetch", hangingFetch());
+    const err = await timedFetch("https://dav.example.com/Kesonode/", {}, 20).catch((e) => e);
+    expect(err).toBeInstanceOf(ResponseTimeoutError);
+    expect(err.message).toMatch(/^dav\.example\.com did not answer within/);
+  });
+
+  it("stays under the 30 seconds after which Chrome stops the worker", () => {
+    expect(RESPONSE_TIMEOUT_MS).toBeLessThan(30_000);
+  });
+
+  it("is not retried: the next sync asks again", async () => {
+    const f = hangingFetch();
+    vi.stubGlobal("fetch", f);
+    await expect(withRetry(() => timedFetch("https://dav.example.com/", {}, 20), { baseDelayMs: 1 }))
+      .rejects.toBeInstanceOf(ResponseTimeoutError);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands back a response that arrives in time, with the caller's options", async () => {
+    const f = vi.fn(async (_url: string, _init?: RequestInit) => new Response("ok", { status: 207 }));
+    vi.stubGlobal("fetch", f);
+    const res = await timedFetch("https://dav.example.com/", { method: "PROPFIND" }, 20);
+    expect(res.status).toBe(207);
+    expect(f.mock.calls[0][1]).toMatchObject({ method: "PROPFIND" });
+  });
+
+  it("passes a network failure through, so withRetry still retries it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    await expect(timedFetch("https://dav.example.com/", {}, 1000)).rejects.toThrow(TypeError);
   });
 });

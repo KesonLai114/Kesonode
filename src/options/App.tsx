@@ -6,6 +6,13 @@ import { DORMANT_DEVICE_DAYS, isDormant, relativeTime } from "@/lib/device-activ
 import { ENGINE_LABEL } from "@/lib/utils/browser-identity";
 import { interactiveSignIn, isDriveAuthAvailable, clearGDriveSession } from "@/lib/backends/gdrive-oauth";
 import {
+  DROPBOX_ORIGINS, clearDropboxSession, interactiveDropboxSignIn,
+  isDropboxAuthAvailable, loadDropboxSession,
+} from "@/lib/backends/dropbox-oauth";
+import { forgeBaseUrl } from "@/lib/backends/gitea-backend";
+import { s3Target, s3PathStyle, s3Prefix, inferS3Region } from "@/lib/backends/s3-backend";
+import { isRefusedHttpUrl, isSecureBackendUrl } from "@/lib/utils/url";
+import {
   allDataTypeAvailability, dataTypeAvailability, dataTypeApiPresent, ensurePermission,
   hasPermission, unsupportedReason, eventPresent, permissionsToEnable, tabGroupsAskable,
   type Availability, type PermissionOutcome,
@@ -22,6 +29,8 @@ import {
   buildDataBackup, readDataBackup, type DataBackupBookmarkNode,
 } from "@/lib/utils/data-backup";
 import { UpdateSection } from "@/options/update-section";
+import { menusApi } from "@/lib/sent-tabs-browser";
+import { sendContextMenuOn } from "@/lib/utils/storage";
 
 /**
  * The device row used to print the internal ids ("bookmarks, sessions") in the middle
@@ -50,6 +59,40 @@ function typeList(types: readonly DataType[]): string {
 // Interactive Google sign-in isn't supported on every engine (e.g. iOS WebKit /
 // Orion); gate the Drive sign-in so users get a note instead of a dead end.
 const DRIVE_AVAILABLE = isDriveAuthAvailable();
+
+/** The same gate for Dropbox, which signs in through the same auth window — and also
+ *  needs an app key compiled into the build, so a fork without one would otherwise offer
+ *  a button that can only fail. */
+const DROPBOX_AVAILABLE = isDropboxAuthAvailable();
+
+/** Where an App-folder Dropbox app puts its files. Rendered as code inside
+ *  `opt_dropbox_folder_hint`, never translated. */
+const DROPBOX_FOLDER = "Apps/Kesonode";
+
+/** A sign-in card this browser cannot complete: dimmed, and said so on the tile. */
+const signInOff = (p: { signIn?: boolean; backend: BackendType }): boolean =>
+  !!p.signIn && !(p.backend === "dropbox" ? DROPBOX_AVAILABLE : DRIVE_AVAILABLE);
+
+// The provider grid's column count, from the same breakpoint as `.provider-grid` in the
+// stylesheet. The grid needs it in script as well as in CSS: it decides after which tile
+// the settings panel goes, which is the last tile of the selected one's row.
+const PROVIDER_GRID_ONE_COL = "(max-width: 479px)";
+function useMediaMatch(query: string): boolean {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setMatch(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [query]);
+  return match;
+}
+
+/**
+ * Whether this browser has extension context menus at all. Firefox for Android has none,
+ * so the "Send to device" switch would be a setting with no visible effect there.
+ */
+const hasContextMenus = menusApi() !== null;
 import {
   Github, Info,
   Puzzle, AlertTriangle, CheckCircle2, XCircle,
@@ -442,6 +485,11 @@ export default function OptionsApp() {
   const [githubUser, setGithubUser] = useState<{ login: string; name: string } | null>(null);
   const [githubChecking, setGithubChecking] = useState(false);
 
+  // Dropbox: no token field, so the account shown here IS the setup state.
+  const [dropboxUser, setDropboxUser] = useState<{ email: string; displayName: string } | null>(null);
+  const [dropboxConnecting, setDropboxConnecting] = useState(false);
+  const [dropboxError, setDropboxError] = useState<string | null>(null);
+
   // Import/Export
   const [genKey, setGenKey] = useState<string | null>(null);
   // Passphrase confirm (double-entry): a mistyped E2EE passphrase makes data
@@ -484,6 +532,7 @@ export default function OptionsApp() {
   // Selected storage-provider card — seeded from the saved config (below), then
   // user-driven. null = nothing chosen yet.
   const [selectedProvider, setSelectedProvider] = useState<ProviderId | null>(null);
+  const gridCols = useMediaMatch(PROVIDER_GRID_ONE_COL) ? 1 : 2;
 
   // The provider that is actually PERSISTED, i.e. the one the sync engine uses.
   // Kept apart from `selectedProvider` because clicking a card only *stages* a
@@ -629,8 +678,10 @@ export default function OptionsApp() {
 
   const settingsFingerprint = (s: SyncSettings | null): string => {
     if (!s) return "";
+    // sync_paused is the popup's pause, not something this page saves: leaving it in
+    // would make the page claim unsaved changes the moment the popup is used.
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { onboarding_completed, device_id, ...userEditable } = s;
+    const { onboarding_completed, device_id, sync_paused, ...userEditable } = s;
     return JSON.stringify(userEditable);
   };
 
@@ -685,6 +736,11 @@ export default function OptionsApp() {
       const s = r[KEYS.GDRIVE_SESSION];
       if (s) setGdriveUser({ email: s.email ?? "", displayName: s.displayName ?? "" });
     }).catch(() => { /* no session to show is the normal case, not an error */ });
+    // Dropbox has no token field either: the stored session is the account to show. Read
+    // through the oauth helper rather than the storage key, which belongs to that module.
+    void loadDropboxSession().then((s) => {
+      if (s) setDropboxUser({ email: s.email, displayName: s.displayName });
+    }).catch(() => { /* see above */ });
     loadRemoteExtensions();
     void loadSchedule();
   }, [load, loadRemoteExtensions, loadSchedule]);
@@ -949,10 +1005,18 @@ export default function OptionsApp() {
     const ab = settings.active_backend;
     const w = settings.backends.find((b) => b.type === "webdav")?.webdav;
     const g = settings.backends.find((b) => b.type === "github")?.github;
+    const gt = settings.backends.find((b) => b.type === "gitea")?.gitea;
+    const dx = settings.backends.find((b) => b.type === "dropbox")?.dropbox;
+    const s3 = settings.backends.find((b) => b.type === "s3")?.s3;
     const configured =
       ab === "gdrive" ? !!gdriveUser
       : ab === "webdav" ? !!(w?.url && w?.username && w?.password)
       : ab === "github" ? !!(g?.token && g?.repo)
+      : ab === "gitea" ? !!(gt?.url && gt?.token && gt?.repo)
+      // Dropbox has nothing to fill in: a stored account id means the sign-in happened.
+      : ab === "dropbox" ? !!dx?.account
+      // No endpoint is not a missing field: empty means Amazon S3 in `region`.
+      : ab === "s3" ? !!(s3?.bucket && s3?.accessKeyId && s3?.secretAccessKey)
       : false;
     if (configured && settings.enabled_types.length > 0) {
       update({ onboarding_completed: true });
@@ -1031,6 +1095,13 @@ export default function OptionsApp() {
   const scopeHint = () => {
     const [before, after] = tParts("opt_gdrive_scope_hint");
     return <>{before}<code>drive.file</code>{after}</>;
+  };
+
+  /** Where Dropbox will put the files — the App folder nothing else can be reached from.
+   *  Split around its placeholder for the same reason as `scopeHint()`. */
+  const dropboxFolderHint = () => {
+    const [before, after] = tParts("opt_dropbox_folder_hint");
+    return <>{before}<code>{DROPBOX_FOLDER}</code>{after}</>;
   };
 
   // The word carrying the warning is emphasised, so it is its own key dropped into the
@@ -1435,10 +1506,15 @@ export default function OptionsApp() {
     }
   };
 
+  /** A plain `http://` address that isn't this computer. WebDAV, Gitea and S3 all refuse
+   *  one — credentials or signed requests would travel in the clear — and each says so in
+   *  its own sentence rather than one shared "insecure URL". */
+  const plainHttp = isRefusedHttpUrl;
+
   // http:// warning shown under any WebDAV card whose URL would send the password in the clear.
   const webdavHttpWarn = () => {
     const u = getBackend("webdav")?.webdav?.url ?? "";
-    if (!/^http:\/\//i.test(u) || /^http:\/\/(localhost|127\.)/i.test(u)) return null;
+    if (!plainHttp(u)) return null;
     // Two sentences, each split around its own scheme, rather than one string with two
     // inline elements: tParts carries a single placeholder, and the schemes are literals
     // that never translate, so they stay <code> and word order stays the translator's.
@@ -1464,9 +1540,15 @@ export default function OptionsApp() {
   // WebDAV hits an arbitrary user host that isn't in host_permissions, so we
   // request it at runtime (optional_host_permissions). Must run inside a user
   // gesture, so call it first — before any await — in the click handlers below.
-  const requestWebdavHostPermission = async (): Promise<PermissionOutcome | "bad-url"> => {
+  //
+  // A plain http:// address is refused here, before the prompt. The manifest asks for http
+  // only on localhost, so the request could never succeed, and the user was told the
+  // permission was not granted, which reads as a problem with their server account. The
+  // check is synchronous, so the click's gesture still reaches the request.
+  const requestWebdavHostPermission = async (): Promise<PermissionOutcome | "bad-url" | "insecure"> => {
     const url = getBackend("webdav")?.webdav?.url;
     if (!url) return "bad-url";
+    if (isRefusedHttpUrl(url)) return "insecure";
     try {
       const origin = new URL(url).origin + "/*";
       return await ensurePermission({ origins: [origin] });
@@ -1480,12 +1562,70 @@ export default function OptionsApp() {
    *  "Permission was not granted" was the only answer this had, and on Firefox for
    *  Android it was actively misleading: there is no prompt to decline there, so the
    *  user is told they refused something they were never asked. */
-  const webdavPermissionError = (outcome: PermissionOutcome | "bad-url"): string =>
-    outcome === "cannot-prompt"
-      ? t("opt_err_perms_no_prompt")
-      : outcome === "bad-url"
-        ? t("opt_err_perms_bad_url")
-        : t("opt_err_perms_denied");
+  const webdavPermissionError = (outcome: PermissionOutcome | "bad-url" | "insecure"): string =>
+    outcome === "insecure"
+      ? t("webdav_err_http")
+      : outcome === "cannot-prompt"
+        ? t("opt_err_perms_no_prompt")
+        : outcome === "bad-url"
+          ? t("opt_err_perms_bad_url")
+          : t("opt_err_perms_denied");
+
+  // Gitea / Forgejo: the instance is a host of the user's own, like a WebDAV server, so the
+  // same rules hold: http is refused before the prompt, and the request is the first thing
+  // awaited, so it keeps the click's gesture (`forgeBaseUrl` is synchronous).
+  const requestGiteaHostPermission = async (): Promise<PermissionOutcome | "bad-url" | "insecure"> => {
+    const base = forgeBaseUrl(getBackend("gitea")?.gitea?.url);
+    if (!base) return "bad-url";
+    if (!isSecureBackendUrl(base)) return "insecure";
+    return await ensurePermission({ origins: [new URL(base).origin + "/*"] });
+  };
+
+  const giteaPermissionError = (outcome: PermissionOutcome | "bad-url" | "insecure"): string =>
+    outcome === "insecure"
+      ? t("gitea_err_http")
+      : outcome === "cannot-prompt"
+        ? t("gitea_err_perms_no_prompt")
+        : outcome === "bad-url"
+          ? t("gitea_err_bad_url")
+          : t("gitea_err_perms");
+
+  // S3: the bucket's origin, which under virtual-hosted addressing has the bucket in the
+  // host. The same rules as Gitea: http refused before the prompt, and the request is the
+  // first thing awaited (`s3Target` is synchronous), so it keeps the click's gesture.
+  const requestS3HostPermission = async (): Promise<PermissionOutcome | "bad-url" | "insecure"> => {
+    const c = getBackend("s3")?.s3;
+    if (isRefusedHttpUrl(c?.endpoint)) return "insecure";
+    const target = s3Target(c);
+    if (!target) return "bad-url";
+    if (!isSecureBackendUrl(target.origin)) return "insecure";
+    return await ensurePermission({ origins: [target.origin + "/*"] });
+  };
+
+  const s3PermissionError = (outcome: PermissionOutcome | "bad-url" | "insecure"): string =>
+    outcome === "insecure"
+      ? t("s3_err_http")
+      : outcome === "cannot-prompt"
+        ? t("s3_err_perms_no_prompt")
+        : outcome === "bad-url"
+          ? t("s3_err_bad_settings")
+          : t("s3_err_perms");
+
+  /**
+   * Resume automatic sync from this page (#89).
+   *
+   * The popup is where a device is usually paused, but someone who opens Settings to find
+   * out why nothing is syncing must be able to undo it here — and this page is also what a
+   * user sees when the pause was left on by a previous session. Written straight away
+   * rather than staged, because it is a state toggle rather than a form field: the whole
+   * point is that it takes effect when it is pressed.
+   */
+  const resumeSync = async () => {
+    const r = await request({ type: "SAVE_SETTINGS", payload: { sync_paused: false } });
+    if (!r.ok) { setSaveError(r.error); return; }
+    update({ sync_paused: false });
+    void loadSchedule();
+  };
 
   const save = async () => {
     if (!settings) return;
@@ -1507,10 +1647,36 @@ export default function OptionsApp() {
       setSaveError(t("opt_err_pass_mismatch"));
       return;
     }
+    // Whatever the active backend needs, before anything is written: a WebDAV host, a
+    // Gitea instance, an S3 bucket origin, or Dropbox's two API hosts. Drive and GitHub
+    // answer nothing here — they are in `host_permissions`, granted at install.
     if (settings.active_backend === "webdav") {
       const outcome = await requestWebdavHostPermission();
       if (outcome !== "granted") {
         setSaveError(webdavPermissionError(outcome));
+        return;
+      }
+    }
+    if (settings.active_backend === "gitea") {
+      const outcome = await requestGiteaHostPermission();
+      if (outcome !== "granted") {
+        setSaveError(giteaPermissionError(outcome));
+        return;
+      }
+    }
+    if (settings.active_backend === "s3") {
+      const outcome = await requestS3HostPermission();
+      if (outcome !== "granted") {
+        setSaveError(s3PermissionError(outcome));
+        return;
+      }
+    }
+    if (settings.active_backend === "dropbox") {
+      // Asked for here too, not only at sign-in: a configuration imported on another
+      // device arrives with the account but without this device's permission.
+      const outcome = await ensurePermission({ origins: [...DROPBOX_ORIGINS] });
+      if (outcome !== "granted") {
+        setSaveError(outcome === "cannot-prompt" ? t("dropbox_err_perms_no_prompt") : t("dropbox_err_perms"));
         return;
       }
     }
@@ -1570,7 +1736,7 @@ export default function OptionsApp() {
               assume it was dropped, and then have it go out with an unrelated save later. */}
           {dirty && !saveError && (
             <span className="unsaved-note">
-              <AlertTriangle size={12} /> Unsaved changes on this or another tab. Saving applies all of them.
+              <AlertTriangle size={12} /> {t("opt_unsaved_changes")}
             </span>
           )}
         </div>
@@ -1584,6 +1750,20 @@ export default function OptionsApp() {
       const outcome = await requestWebdavHostPermission();
       if (outcome !== "granted") {
         setTestStatus({ ok: false, message: webdavPermissionError(outcome) });
+        return;
+      }
+    }
+    if (settings.active_backend === "gitea") {
+      const outcome = await requestGiteaHostPermission();
+      if (outcome !== "granted") {
+        setTestStatus({ ok: false, message: giteaPermissionError(outcome) });
+        return;
+      }
+    }
+    if (settings.active_backend === "s3") {
+      const outcome = await requestS3HostPermission();
+      if (outcome !== "granted") {
+        setTestStatus({ ok: false, message: s3PermissionError(outcome) });
         return;
       }
     }
@@ -1721,6 +1901,45 @@ export default function OptionsApp() {
     void clearGDriveSession().catch(() => {});
     setGdriveUser(null);
     if (settings?.active_backend === "gdrive") update({ active_backend: null });
+  };
+
+  /**
+   * Sign in to Dropbox, which IS the whole setup for that backend: an App-folder app has
+   * no URL, path or token to type.
+   *
+   * The host permission is asked for first and by name, because a refusal here is
+   * otherwise indistinguishable from a broken sign-in — the token exchange would fail with
+   * a bare "Failed to fetch" several steps later, after a consent window the user had
+   * already gone through. Two separate sentences for the two ways it fails, as elsewhere:
+   * a browser that cannot prompt told the user they declined something never asked.
+   */
+  const connectDropbox = async () => {
+    setDropboxConnecting(true); setDropboxError(null);
+    try {
+      const outcome = await ensurePermission({ origins: [...DROPBOX_ORIGINS] });
+      if (outcome !== "granted") {
+        setDropboxError(outcome === "cannot-prompt" ? t("dropbox_err_perms_no_prompt") : t("dropbox_err_perms"));
+        return;
+      }
+      const s = await interactiveDropboxSignIn();
+      setDropboxUser({ email: s.email, displayName: s.displayName });
+      // The account id goes into the config: the destination tag and the upload checksums
+      // are both per-account, so a device moved to another Dropbox has to know.
+      updateBackend("dropbox", { dropbox: { account: s.account_id } });
+      update({ active_backend: "dropbox" });
+    } catch (err) {
+      setDropboxError(err instanceof Error ? err.message : t("onb_sign_in_dropbox"));
+    } finally {
+      setDropboxConnecting(false);
+    }
+  };
+
+  const disconnectDropbox = () => {
+    // Forget the session but NOT the account id in the config: the settings still name the
+    // Dropbox this device syncs with, and clearing that too would let a stray sync write
+    // into whichever account happened to sign in next.
+    void clearDropboxSession().catch(() => {});
+    setDropboxUser(null);
   };
 
   // ─── Export ───────────────────────────────────────────────────────────
@@ -2266,44 +2485,71 @@ export default function OptionsApp() {
               <h1 className="page-title">{t("opt_backend_head")}</h1>
               <p className="page-subtitle">{t("opt_backend_head_sub")}</p>
 
-              <div className="card-list">
-                {providerCards(t("locale_bcp47")).map((p) => {
-                  // Selection drives the card UI (expanded config, radio); only the
-                  // persisted provider earns the "active" badge.
-                  const isActive = selectedProvider === p.id;
-                  const isSaved = savedProvider === p.id;
-                  // No Google sign-in here at all (Firefox for Android has no identity API):
-                  // said on the card itself, as an unsupported data type is, not only once picked.
-                  const driveOff = p.id === "gdrive" && !DRIVE_AVAILABLE;
-
-                  return (
-                    <div
-                      key={p.id}
-                      className={`backend-card ${isActive ? "selected" : ""}`}
-                      role="button"
-                      tabIndex={0}
-                      aria-pressed={isActive}
-                      aria-label={t("opt_use_provider", providerLabel(p))}
-                      style={driveOff ? { opacity: 0.55 } : undefined}
-                      onClick={() => pickProvider(p.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          pickProvider(p.id);
-                        }
-                      }}
-                    >
-                      <div className="backend-card-header">
-                        <div className="backend-icon-wrap"><ProviderLogo id={p.id} size={16} /></div>
-                        <div className="backend-info">
-                          <div className="backend-name">
-                            {providerLabel(p)}
-                            {isSaved && <span className="badge-active">{t("opt_provider_active")}</span>}
+              {/* A grid of tiles, and the chosen provider's settings in a full-width panel
+                  under ITS row. Eleven cards stacked with one expanded pushed most of the
+                  choices below the fold; as tiles they stay in view while one is open, and
+                  the panel sits next to the tile it belongs to rather than at the end. Two
+                  columns, so a translated hint fits on one line; one on a phone. `gridCols`
+                  must say what the CSS draws, since it decides which tile the panel follows. */}
+              <div className="provider-grid">
+                {(() => {
+                  const cards = providerCards(t("locale_bcp47"));
+                  const sel = cards.findIndex((c) => c.id === selectedProvider);
+                  const panelAfter = sel < 0 ? -1 : Math.min(cards.length - 1, sel - (sel % gridCols) + gridCols - 1);
+                  return cards.map((card, i) => {
+                    // Selection drives the panel; only the persisted provider earns "active".
+                    const isSel = selectedProvider === card.id;
+                    const isSaved = savedProvider === card.id;
+                    // No sign-in window here at all (Firefox for Android has no identity
+                    // API): said on the tile itself, as an unsupported data type is, not
+                    // only once picked.
+                    const tileOff = signInOff(card);
+                    return (
+                      <Fragment key={card.id}>
+                        <div
+                          className={`provider-tile ${isSel ? "selected" : ""}`}
+                          role="button"
+                          tabIndex={0}
+                          aria-pressed={isSel}
+                          aria-label={t("opt_use_provider", providerLabel(card))}
+                          style={tileOff ? { opacity: 0.55 } : undefined}
+                          onClick={() => pickProvider(card.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              pickProvider(card.id);
+                            }
+                          }}
+                        >
+                          <ProviderLogo id={card.id} size={20} />
+                          <div className="provider-tile-text">
+                            <div className="provider-tile-name">{providerLabel(card)}</div>
+                            {/* The hint is what a user chooses BETWEEN — the account, or
+                                the server — so it leads, and the longer description waits
+                                in the panel. The unavailable case replaces it with the
+                                SHORT reason: the full sentence ("pick another option") is
+                                advice for whoever has just picked this tile. */}
+                            <div className="provider-tile-hint">
+                              {tileOff ? t("opt_drive_unavailable_short") : t(card.hintKey)}
+                            </div>
                           </div>
-                          <div className="backend-desc">{driveOff ? t("opt_drive_unavailable") : t(p.descKey)}</div>
+                          {isSaved && <span className="badge-active">{t("opt_provider_active")}</span>}
                         </div>
-                        <div className={`radio-circle ${isActive ? "checked" : ""}`} />
-                      </div>
+                        {i === panelAfter && (() => {
+                          // The selected provider's settings, rendered after the last tile
+                          // of its row. Named `p` and `isActive` so the blocks below read as
+                          // they did when each card carried its own.
+                          const p = cards[sel];
+                          const isActive = true;
+                          const signInUnavailable = p.backend === "dropbox"
+                            ? t("opt_dropbox_unavailable")
+                            : t("opt_drive_unavailable");
+                          return (
+                            <div className="provider-panel" role="group" aria-label={providerLabel(p)}>
+                              <div className="provider-panel-head">
+                                <div className="provider-panel-name">{providerLabel(p)}</div>
+                                <div className="backend-desc">{signInOff(p) ? signInUnavailable : t(p.descKey)}</div>
+                              </div>
 
                       {/* ── Google Drive ── */}
                       {isActive && p.id === "gdrive" && (
@@ -2351,6 +2597,37 @@ export default function OptionsApp() {
                               />
                             </div>
                           )}
+                        </div>
+                      )}
+
+                      {/* ── Dropbox: a sign-in and nothing to type, like Drive ── */}
+                      {isActive && p.backend === "dropbox" && (
+                        <div className="backend-config" onClick={(e) => e.stopPropagation()}>
+                          {dropboxUser ? (
+                            <div className="account-row">
+                              <div className="account-avatar"><User size={14} /></div>
+                              <div className="account-info">
+                                <div className="account-name"><bdi>{dropboxUser.displayName}</bdi></div>
+                                <div className="account-email">{dropboxUser.email}</div>
+                              </div>
+                              <button className="btn-disconnect" onClick={disconnectDropbox}>
+                                <LogOut size={12} /> {t("opt_drive_disconnect")}
+                              </button>
+                            </div>
+                          ) : signInOff(p) ? (
+                            <div className="error-row">
+                              <XCircle size={12} /> {t("opt_dropbox_unavailable")}
+                            </div>
+                          ) : (
+                            <div>
+                              <button className="btn-connect-google" onClick={connectDropbox} disabled={dropboxConnecting}>
+                                {dropboxConnecting ? <Loader2 size={14} className="spin" /> : <ProviderLogo id="dropbox" size={16} color="#0061FE" />}
+                                {dropboxConnecting ? t("onb_connecting") : t("onb_sign_in_dropbox")}
+                              </button>
+                              {dropboxError && <div className="error-row"><XCircle size={12} /> {dropboxError}</div>}
+                            </div>
+                          )}
+                          <InfoHint>{dropboxFolderHint()}</InfoHint>
                         </div>
                       )}
 
@@ -2511,15 +2788,178 @@ export default function OptionsApp() {
                         </div>
                       )}
 
-                      {/* Inside the card, under the fields it checks. It tests what is in
-                          the form rather than what is saved, and the form IS this card, so
+                      {/* ── Gitea / Forgejo: the GitHub fields plus the instance's address.
+                          Its own config block, so a token typed here never goes to GitHub. ── */}
+                      {isActive && p.backend === "gitea" && (() => {
+                        const g = getBackend("gitea")?.gitea;
+                        const setG = (patch: Partial<NonNullable<BackendConfig["gitea"]>>) =>
+                          updateBackend("gitea", { gitea: { ...getBackend("gitea")?.gitea, ...patch } });
+                        const base = forgeBaseUrl(g?.url);
+                        return (
+                          <div className="backend-config" onClick={(e) => e.stopPropagation()}>
+                            <div className="field-group">
+                              <label className="field-label">{t("opt_webdav_host_label")}</label>
+                              <input
+                                className="field-input mono"
+                                value={g?.url ?? ""}
+                                onChange={(e) => setG({ url: e.target.value })}
+                                placeholder="git.example.com" /* an example host, the same in every language */
+                              />
+                            </div>
+                            {isRefusedHttpUrl(g?.url) && (
+                              <div className="error-row"><AlertTriangle size={12} /> {t("gitea_err_http")}</div>
+                            )}
+                            <div className="field-group">
+                              <label className="field-label">{t("opt_gitea_token_label")}</label>
+                              <SecretField
+                                value={g?.token ?? ""}
+                                placeholder="••••••••"
+                                sensitive
+                                onChange={(v) => setG({ token: v })}
+                              />
+                            </div>
+                            <div className="field-row-2">
+                              <div className="field-group" style={{ flex: 2 }}>
+                                <label className="field-label">{t("opt_github_repo_label")}</label>
+                                <input
+                                  className="field-input mono"
+                                  value={g?.repo ?? ""}
+                                  onChange={(e) => setG({ repo: e.target.value })}
+                                  placeholder="username/repo-name"
+                                />
+                              </div>
+                              <div className="field-group" style={{ flex: 1 }}>
+                                <label className="field-label">{t("opt_github_branch_label")}</label>
+                                <input
+                                  className="field-input mono"
+                                  value={g?.branch ?? "main"}
+                                  onChange={(e) => setG({ branch: e.target.value })}
+                                  placeholder="main"
+                                />
+                              </div>
+                            </div>
+                            {p.noteKey && <InfoHint>{t(p.noteKey)}</InfoHint>}
+                            {/* Only once the address is one Kesonode would connect to: the
+                                link is built from what the user typed. */}
+                            {base && isSecureBackendUrl(base) && (
+                              <a
+                                href={`${base}/user/settings/applications`}
+                                target="_blank" rel="noreferrer"
+                                className="link-external"
+                              >
+                                <ExternalLink size={12} /> {t("gitea_token_link")}
+                              </a>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {/* ── S3 and S3-compatible storage: the endpoint (empty for Amazon S3),
+                          the bucket, the keys, and where in the bucket. Region and path-style
+                          addressing default from the endpoint, so a self-hosted MinIO or
+                          RustFS needs neither touched. ── */}
+                      {isActive && p.backend === "s3" && (() => {
+                        const c = getBackend("s3")?.s3;
+                        const setS = (patch: Partial<NonNullable<BackendConfig["s3"]>>) =>
+                          updateBackend("s3", { s3: { ...getBackend("s3")?.s3, ...patch } });
+                        const target = s3Target(c);
+                        const refused = isRefusedHttpUrl(c?.endpoint);
+                        const prefix = s3Prefix(c);
+                        return (
+                          <div className="backend-config" onClick={(e) => e.stopPropagation()}>
+                            <div className="field-group">
+                              <label className="field-label">{t("opt_s3_endpoint_label")}</label>
+                              <input
+                                className="field-input mono"
+                                value={c?.endpoint ?? ""}
+                                onChange={(e) => setS({ endpoint: e.target.value })}
+                                placeholder="s3.example.com" /* an example host, the same in every language */
+                                spellCheck={false}
+                              />
+                            </div>
+                            {refused && (
+                              <div className="error-row"><AlertTriangle size={12} /> {t("s3_err_http")}</div>
+                            )}
+                            <div className="field-row-2">
+                              <div className="field-group" style={{ flex: 2 }}>
+                                <label className="field-label">{t("opt_s3_bucket_label")}</label>
+                                <input
+                                  className="field-input mono"
+                                  value={c?.bucket ?? ""}
+                                  onChange={(e) => setS({ bucket: e.target.value })}
+                                  placeholder="kesonode-sync"
+                                  spellCheck={false}
+                                />
+                              </div>
+                              <div className="field-group" style={{ flex: 1 }}>
+                                <label className="field-label">{t("opt_region_label")} <span className="optional">{t("opt_optional")}</span></label>
+                                <input
+                                  className="field-input mono"
+                                  value={c?.region ?? ""}
+                                  onChange={(e) => setS({ region: e.target.value })}
+                                  placeholder={inferS3Region(c?.endpoint)} /* what an empty field means */
+                                  spellCheck={false}
+                                />
+                              </div>
+                            </div>
+                            <div className="field-group">
+                              <label className="field-label">{t("opt_s3_access_key_label")}</label>
+                              <input
+                                className="field-input mono"
+                                value={c?.accessKeyId ?? ""}
+                                onChange={(e) => setS({ accessKeyId: e.target.value })}
+                                autoComplete="off"
+                                spellCheck={false}
+                              />
+                            </div>
+                            <div className="field-group">
+                              <label className="field-label">{t("opt_s3_secret_label")}</label>
+                              <SecretField
+                                value={c?.secretAccessKey ?? ""}
+                                placeholder="••••••••"
+                                sensitive
+                                onChange={(v) => setS({ secretAccessKey: v })}
+                              />
+                            </div>
+                            <div className="field-group">
+                              <label className="field-label">{t("opt_s3_prefix_label")}</label>
+                              <input
+                                className="field-input mono"
+                                value={c?.prefix ?? folderPathFor(settings?.compat_mode)}
+                                onChange={(e) => setS({ prefix: e.target.value })}
+                                placeholder={folderPathFor(settings?.compat_mode)}
+                                spellCheck={false}
+                              />
+                            </div>
+                            <div className="field-switch">
+                              <div>
+                                <div className="row-label">{t("opt_s3_path_style_label")}</div>
+                                <div className="row-desc">{t("opt_s3_path_style_desc")}</div>
+                              </div>
+                              <label className="toggle-wrap">
+                                <input type="checkbox" className="toggle-input"
+                                  checked={s3PathStyle(c)}
+                                  onChange={(e) => setS({ pathStyle: e.target.checked })} />
+                                <span className="toggle-track"><span className="toggle-thumb" /></span>
+                              </label>
+                            </div>
+                            <InfoHint>
+                              {target && !refused ? <>{syncingTo(`${target.bucketUrl}/${prefix ? `${prefix}/` : ""}`)} </> : null}
+                              {p.noteKey ? t(p.noteKey) : null}
+                            </InfoHint>
+                          </div>
+                        );
+                      })()}
+
+                      {/* Inside the panel, under the fields it checks. It tests what is in
+                          the form rather than what is saved, and the form IS this panel, so
                           down here it sits with the inputs it validates instead of at the
                           bottom of the page next to an unrelated Save. */}
                       {isActive && (
                         <div className="card-test">
                           <button className="btn-secondary" onClick={testBackend} disabled={testing}>
                             {testing && <Loader2 size={12} className="spin" />}
-                            Test Connection
+                            {t("opt_test_connection")}
                           </button>
                           {testStatus && (
                             <span className={`test-result ${testStatus.ok ? "ok" : "fail"}`}>
@@ -2529,9 +2969,13 @@ export default function OptionsApp() {
                           )}
                         </div>
                       )}
-                    </div>
-                  );
-                })}
+                            </div>
+                          );
+                        })()}
+                      </Fragment>
+                    );
+                  });
+                })()}
               </div>
 
               {/* Under the provider list, not on Advanced. The question encryption answers
@@ -2959,12 +3403,31 @@ export default function OptionsApp() {
                 </div>
               )}
 
-              {/* Open tabs carry their groups wherever the browser has them; this row adds the
-                  names and colours. Shown only where tabGroups can be asked for at all, so a
-                  browser without it never sees a switch that can only fail. */}
-              {settings.enabled_types.includes("sessions") && groupNames.askable && (
+              {/* Off by default: pinned tabs are usually a device's own app tabs, whose
+                  addresses drift, so a restore opened them again beside the ones pinned
+                  here. The popup's count follows the same switch (lib/session-restore). */}
+              {settings.enabled_types.includes("sessions") && (
               <div className="settings-section">
                 <div className="settings-card-head">{t("datatype_sessions")}</div>
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div>
+                      <div className="row-label">{t("opt_restore_pinned_label")}</div>
+                      <div className="row-desc">{t("opt_restore_pinned_desc")}</div>
+                    </div>
+                  </div>
+                  <label className="toggle-wrap">
+                    <input type="checkbox" className="toggle-input"
+                      checked={!!settings.restore_pinned_tabs}
+                      aria-label={t("opt_restore_pinned_label")}
+                      onChange={(e) => update({ restore_pinned_tabs: e.target.checked })} />
+                    <span className="toggle-track"><span className="toggle-thumb" /></span>
+                  </label>
+                </div>
+                {/* Open tabs carry their groups wherever the browser has them; this row adds
+                    the names and colours. Shown only where tabGroups can be asked for at all,
+                    so a browser without it never sees a switch that can only fail. */}
+                {groupNames.askable && (
                 <div className="settings-row">
                   <div className="settings-row-left">
                     <div>
@@ -2985,6 +3448,7 @@ export default function OptionsApp() {
                     <span className="toggle-track"><span className="toggle-thumb" /></span>
                   </label>
                 </div>
+                )}
               </div>
               )}
 
@@ -3331,12 +3795,25 @@ export default function OptionsApp() {
 
               <div className="settings-section">
                 <div className="settings-card-head">{t("opt_behavior_section")}</div>
+                {/* The popup's pause holds both toggles below without changing them (#89),
+                    so they would read "on" while nothing syncs on its own. Say so here. */}
+                {settings.sync_paused && (
+                  <div className="settings-row">
+                    <div className="settings-row-left">
+                      <div><div className="row-label">{t("opt_paused_label")}</div><div className="row-desc">{t("opt_paused_desc")}</div></div>
+                    </div>
+                    <button className="btn-secondary" onClick={() => void resumeSync()}>{t("popup_resume")}</button>
+                  </div>
+                )}
                 <div className="settings-row">
                   <div className="settings-row-left">
                     <div><div className="row-label">{t("opt_sync_on_change_label")}</div><div className="row-desc">{t("opt_sync_on_change_desc")}</div></div>
                   </div>
                   <label className="toggle-wrap">
+                    {/* Disabled while paused: they keep showing what comes back when sync
+                        is turned on again, but cannot claim to be running meanwhile. */}
                     <input type="checkbox" className="toggle-input" checked={settings.sync_on_change ?? true}
+                      disabled={!!settings.sync_paused}
                       onChange={(e) => update({ sync_on_change: e.target.checked })} />
                     <span className="toggle-track"><span className="toggle-thumb" /></span>
                   </label>
@@ -3347,6 +3824,7 @@ export default function OptionsApp() {
                   </div>
                   <label className="toggle-wrap">
                     <input type="checkbox" className="toggle-input" checked={settings.auto_sync}
+                      disabled={!!settings.sync_paused}
                       onChange={(e) => update({ auto_sync: e.target.checked })} />
                     <span className="toggle-track"><span className="toggle-thumb" /></span>
                   </label>
@@ -3361,6 +3839,22 @@ export default function OptionsApp() {
                     <span className="toggle-track"><span className="toggle-thumb" /></span>
                   </label>
                 </div>
+                {/* On unless turned off. The worker rebuilds the menu when this changes;
+                    the popup's paper plane stays either way. Not shown where the browser
+                    has no context menus (Firefox for Android). */}
+                {hasContextMenus && (
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div><div className="row-label">{t("opt_send_menu_label")}</div><div className="row-desc">{t("opt_send_menu_desc")}</div></div>
+                  </div>
+                  <label className="toggle-wrap">
+                    <input type="checkbox" className="toggle-input" checked={sendContextMenuOn(settings)}
+                      aria-label={t("opt_send_menu_label")}
+                      onChange={(e) => update({ send_context_menu: e.target.checked })} />
+                    <span className="toggle-track"><span className="toggle-thumb" /></span>
+                  </label>
+                </div>
+                )}
                 <div className="settings-row">
                   <div className="settings-row-left">
                     <div><div className="row-label">{t("opt_interval_label")}</div><div className="row-desc">{t("opt_interval_desc")}</div></div>
@@ -4782,19 +5276,22 @@ const STYLES = `
      the current state (Settings → This device, bookmark baseline card). */
   .row-caption { font-size: var(--fs-xs); color: var(--text-secondary); margin-bottom: var(--sp-3xs); line-height: 1.3; }
 
-    /* Same radius and the same bottom gap as .settings-section: it IS one of these groups,
-     it just happens to hold provider cards. It was the only 16px corner on the page, and
-     the only group that let the next section butt straight up against it. */
-  .card-list { background: transparent; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; margin-bottom: var(--sp-lg); }
-  .backend-card { padding: var(--sp-xl); cursor: pointer; border-bottom: 1px solid var(--border); transition: background .1s; background: transparent; }
-  .backend-card:last-child { border-bottom: none; }
-  .backend-card:hover { background: var(--bg-hover); }
-  .backend-card.selected { background: var(--bg-card-sel); }
-  .backend-card-header { display: flex; align-items: flex-start; gap: var(--sp-md); }
-  .backend-icon-wrap { width: 30px; height: 30px; background: var(--bg-hover); border-radius: var(--r-md); display: flex; align-items: center; justify-content: center; color: var(--text-secondary); flex-shrink: 0; margin-top: 1px; }
-  .backend-card.selected .backend-icon-wrap { background: var(--accent-solid); color: var(--on-accent); }
-  .backend-info { flex: 1; min-width: 0; }
-  .backend-name { display: flex; align-items: center; gap: var(--sp-xs); font-size: var(--fs-sm); color: var(--text-primary); margin-bottom: var(--sp-3xs); }
+  /* Storage providers: tiles in a grid, the selected one's settings in a panel spanning the
+     row under it. The column count is mirrored in script (PROVIDER_GRID_ONE_COL), which
+     places the panel, so change both together. */
+  .provider-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-md); margin-bottom: var(--sp-lg); }
+  @media (max-width: 479px) { .provider-grid { grid-template-columns: minmax(0, 1fr); } }
+  .provider-tile { display: flex; align-items: center; gap: var(--sp-ms); min-width: 0; padding: var(--sp-md) var(--sp-md) var(--sp-md) var(--sp-lg); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-card); color: var(--text-secondary); cursor: pointer; transition: background .1s, border-color .1s; }
+  .provider-tile:hover { background: var(--bg-hover); }
+  .provider-tile.selected { background: var(--bg-card-sel); border-color: var(--accent); color: var(--text-primary); }
+  .provider-tile > svg { flex-shrink: 0; }
+  .provider-tile-text { flex: 1; min-width: 0; }
+  .provider-tile-name { font-size: var(--fs-sm); font-weight: 500; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .provider-tile-hint { font-size: var(--fs-xs); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .provider-panel { grid-column: 1 / -1; padding: var(--sp-xl); border-radius: var(--r-md); background: var(--bg-card-sel); }
+  .provider-panel-head { margin-bottom: var(--sp-2xs); }
+  .provider-panel-name { font-size: var(--fs-md); font-weight: 600; color: var(--text-primary); margin-bottom: var(--sp-3xs); }
+  .provider-panel-head + .backend-config { margin-top: var(--sp-sm); padding-top: 0; border-top: none; }
   .backend-desc { font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.4; }
   .badge-active { font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; background: var(--accent-solid); color: var(--on-accent); padding: var(--sp-3xs) var(--sp-xs); border-radius: var(--r-xs); }
   /* The inactive device mark. Calm on purpose: an outline in the secondary text colour, not
@@ -4813,6 +5310,9 @@ const STYLES = `
      inert on block children; field-group's own margin-top keeps the 10px rhythm. */
   .field-row-2 { display: block; }
   .field-group { margin-top: var(--sp-ms); }
+  /* A switch among a storage card's fields (S3's path-style addressing): the label and its
+     description on the left, the toggle on the right, like a settings row without its frame. */
+  .field-switch { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-lg); margin-top: var(--sp-ms); }
   .field-label { display: block; font-size: var(--fs-xs); color: var(--text-secondary); margin-bottom: var(--sp-2xs); }
   .field-label .optional { opacity: .7; }
   .field-input { width: 100%; padding: var(--sp-sm) var(--sp-md); background: var(--bg-input); border: 1px solid var(--border-input); border-radius: var(--r-md); font-family: var(--font); font-size: var(--fs-sm); color: var(--text-primary); outline: none; transition: border-color .15s, box-shadow .15s; }

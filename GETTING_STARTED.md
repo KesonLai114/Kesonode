@@ -1,7 +1,8 @@
 # Getting started with Kesonode
 
 Kesonode syncs your browser data (bookmarks, open tabs, history, and your
-installed-extension list) to storage **you** own (Google Drive, GitHub, or WebDAV).
+installed-extension list) to storage **you** own (Google Drive, Dropbox, GitHub, Gitea /
+Forgejo, S3-compatible storage, or WebDAV).
 No Kesonode account, no Kesonode server. This guide walks you through your first setup and
 adding a second device.
 
@@ -9,7 +10,10 @@ adding a second device.
 - [First run (onboarding)](#first-run-onboarding)
 - [Connecting a backend](#connecting-a-backend)
   - [Google Drive](#google-drive)
+  - [Dropbox](#dropbox)
   - [GitHub](#github)
+  - [Gitea / Forgejo](#gitea--forgejo)
+  - [S3-compatible storage](#s3-compatible-storage)
   - [WebDAV](#webdav)
 - [Choosing what to sync](#choosing-what-to-sync)
 - [End-to-end encryption](#end-to-end-encryption)
@@ -22,7 +26,8 @@ Kesonode is distributed as a local package, not through any extension store. Pic
 version folder under [`插件版本/`](插件版本/) and follow its
 [中文安装说明](插件版本/安装说明.md). You can also build and load Kesonode yourself;
 see **Build from source** in the [README](README.md). Source builds need your own Google
-OAuth client for Drive sync, while GitHub and WebDAV need no extra setup.
+OAuth client for Drive sync (and a Dropbox app for Dropbox sync), while GitHub, Gitea, S3
+and WebDAV need no extra setup.
 
 Kesonode opens its setup wizard in a new tab as soon as it's installed, so there's nothing to
 go looking for. Afterwards, click the Kesonode icon for the popup, or open the options page to
@@ -32,9 +37,9 @@ change anything.
 
 On install Kesonode opens a short setup wizard:
 
-1. **Choose where your data goes**: a card each for Google Drive, Nextcloud / ownCloud,
-   pCloud, Koofr, Fastmail, Nutstore (坚果云), GitHub, and WebDAV (other), details below.
-   With Kesonode in Simplified Chinese, Nutstore comes first.
+1. **Choose where your data goes**: a card each for Google Drive, Dropbox, Nextcloud /
+   ownCloud, pCloud, Koofr, Fastmail, Nutstore (坚果云), GitHub, Gitea / Forgejo, S3, and
+   WebDAV (other), details below. With Kesonode in Simplified Chinese, Nutstore comes first.
 2. **Sign in / enter your credentials** for that backend.
 3. **Choose what to sync**: bookmarks are on by default; history, open tabs, and the
    extension list are opt-in.
@@ -62,6 +67,19 @@ if you enable encryption, the **same passphrase**) to sync together.
 > Firefox. The sign-in uses a browser-agnostic flow, not Chrome-only Google
 > integration.
 
+### Dropbox
+
+1. Select **Dropbox** and click **Sign in with Dropbox**.
+2. Approve access. There is nothing else to fill in: no address, no token.
+3. Kesonode's files go to `Apps/Kesonode` in your Dropbox, and its access token can reach
+   nothing outside that folder. Deleting the app's access from Dropbox's own settings is
+   the other way to disconnect it.
+
+> Like Drive, Dropbox signs in through the browser's auth window, so it needs a browser
+> that has one (Firefox for Android has no `identity` API). A source build needs its own
+> Dropbox app: **App folder** access, with the "Scoped app" option and
+> `files.content.read` / `files.content.write` permissions.
+
 ### GitHub
 
 1. Create a **fine-grained personal access token**:
@@ -69,9 +87,36 @@ if you enable encryption, the **same passphrase**) to sync together.
 2. Scope it to **a single private repository** (create an empty private repo for this,
    e.g. `kesonode-sync`), and grant **Repository permissions → Contents: Read and write**.
 3. In Kesonode, select **GitHub**, paste the token and the repository (`owner/repo`, or
-   paste the full repo URL; Kesonode normalizes it). GitHub itself only: Gitea and GitLab
-   aren't supported, so don't point it at a self-hosted instance.
+   paste the full repo URL; Kesonode normalizes it). This card is GitHub itself
+   (api.github.com). For your own server, use the **Gitea / Forgejo** card below — a token
+   typed there is never sent to GitHub, and vice versa.
 4. Kesonode refuses a **public** repository: your sync data should live in a private one.
+
+### Gitea / Forgejo
+
+1. On your server, create an access token under **Settings → Applications**, with the
+   repository permission set to **Read and write**.
+2. In Kesonode, select **Gitea / Forgejo** and enter the instance address
+   (`git.example.com`; a subdirectory install keeps its path), the token, and the
+   repository (`owner/repo`). Create the repository first, and make it private.
+3. Plain `http://` is rejected for security (except `http://localhost`), because the token
+   travels with every request. The card links straight to your instance's token page once
+   the address is one Kesonode would connect to.
+
+### S3-compatible storage
+
+Amazon S3, MinIO, RustFS, Cloudflare R2, Backblaze B2, Wasabi, and anything else that
+speaks the S3 API.
+
+1. Create the bucket first — Kesonode doesn't create one — and give the access key
+   permission to list, read, write and delete inside it.
+2. Select **S3**, then fill in the endpoint (empty means Amazon S3; otherwise
+   `s3.example.com`), the bucket, and both keys. **Region** can stay empty: it follows the
+   endpoint. The folder inside the bucket defaults to the sync folder name and is under
+   **Path prefix**.
+3. Self-hosted servers such as MinIO and RustFS are reached at `server/bucket` rather than
+   `bucket.server`; **Path-style addressing** is on for a custom endpoint and off for
+   Amazon, which is what each expects.
 
 ### WebDAV
 
@@ -143,9 +188,10 @@ Optional, and a conscious choice. It's **off by default**.
   on their next scheduled pull, every 60 seconds by default (adjustable from 30 to 600
   under Settings → This device; 30s is the browser's minimum for a background check). History,
   open tabs and the extension list have no instant path, so they travel on that interval.
-- **There's a pull because there's no push.** Drive, GitHub and WebDAV are ordinary file
-  storage with no way to tell your other devices that something changed, so each one goes
-  and looks on a schedule. That's also why the interval has a floor: 30 seconds is the
+- **There's a pull because there's no push.** Every backend is ordinary file storage — a
+  Drive folder, a Dropbox app folder, a Git repository, an S3 prefix, a WebDAV folder —
+  with no way to tell your other devices that something changed, so each one goes and
+  looks on a schedule. That's also why the interval has a floor: 30 seconds is the
   fastest a browser will run an extension's background timer.
 - History restore depends on the browser. **Firefox** keeps each page's original visit
   date. **Chromium** browsers give an extension no way to set it, so on Chrome, Brave and

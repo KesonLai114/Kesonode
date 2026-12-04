@@ -128,7 +128,8 @@ separately. The extension ID in the request is the right one, which is what make
 like a Kesonode bug rather than a missing redirect. If it still fails, read the
 `Request details: redirect_uri=...` line on Google's own error page: a different extension
 ID there means the browser assigned its own ID to Kesonode, which can't be registered ahead
-of time, and GitHub or WebDAV are the backends to use on that browser. The Activity log
+of time, and GitHub, Gitea, S3-compatible storage or WebDAV are the backends to use on that
+browser. The Activity log
 can't tell the two cases apart, because from Kesonode's side a mismatch is a window that
 closed: it logs `Sign-in ended (window closed)` with the redirect Kesonode asked for, which
 you can compare with the one on Google's page.
@@ -146,7 +147,8 @@ page. Kesonode never receives the result, so all it can say is that the sign-in 
 before the sign-in came back, and on older versions the setup wizard also started over.
 Nothing is wrong with your Google account or your Drive, and there is nothing to reinstall. Kesonode can't work around it from inside, because the step
 that fails happens in the browser before any Kesonode code runs, which is why updating is
-the fix. GitHub and WebDAV need no Google sign-in at all and sync the same data on any
+the fix. GitHub, Gitea, S3-compatible storage and WebDAV need no Google sign-in at all and
+sync the same data on any
 version. If you were partway through setup, the wizard picks up where it was when you open
 it again within a day, apart from the encryption step, which asks again.
 
@@ -250,7 +252,8 @@ with its own file in your storage, as in any browser.
 
 ## Starting over
 
-Google Drive has a **Disconnect** button in **Settings → Cloud & encryption**. GitHub and WebDAV
+Google Drive and Dropbox have a **Disconnect** button in **Settings → Cloud & encryption**.
+GitHub, Gitea, S3-compatible storage and WebDAV
 don't: to leave one of those, either pick a different provider in the same place and enter
 its credentials, or remove and reinstall the extension (which clears all local data and
 credentials). Your synced files on the backend are untouched. Delete those directly through your storage provider if you want

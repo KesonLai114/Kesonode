@@ -2895,5 +2895,200 @@
   },
   "opt_direction_reask": {
     "message": "重新选择同步方向"
+  },
+  "popup_pause": {
+    "message": "暂停自动同步"
+  },
+  "popup_resume": {
+    "message": "恢复"
+  },
+  "popup_paused_hint": {
+    "message": "自动同步已暂停。恢复之前，只有“立即同步”会进行同步。"
+  },
+  "popup_status_paused": {
+    "message": "已暂停"
+  },
+  "provider_gdrive_hint": {
+    "message": "Google 账号"
+  },
+  "provider_dropbox_desc": {
+    "message": "同步到您 Dropbox 中的一个专属文件夹。Kesonode 看不到其中的其他内容，访问令牌仅保存在此设备上。"
+  },
+  "provider_dropbox_hint": {
+    "message": "Dropbox 账号"
+  },
+  "opt_dropbox_unavailable": {
+    "message": "此浏览器不支持 Dropbox 登录。请选择其他选项。"
+  },
+  "onb_sign_in_dropbox": {
+    "message": "通过 Dropbox 登录"
+  },
+  "opt_dropbox_folder_hint": {
+    "message": "Kesonode 将文件保存在您 Dropbox 的 $FOLDER$ 中，无法打开该文件夹以外的任何内容。",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Apps/Konode"
+      }
+    }
+  },
+  "dropbox_err_perms": {
+    "message": "Kesonode 需要访问 Dropbox 的权限。请在浏览器询问时允许，然后重试。"
+  },
+  "dropbox_err_perms_no_prompt": {
+    "message": "此浏览器无法显示权限提示，因此 Kesonode 无法请求访问 Dropbox。请在浏览器扩展设置的 Kesonode 权限页面中授予权限，然后重试。"
+  },
+  "provider_nextcloud_hint": {
+    "message": "你自己的服务器"
+  },
+  "provider_pcloud_hint": {
+    "message": "欧盟或美国区域"
+  },
+  "provider_koofr_hint": {
+    "message": "Koofr 账号"
+  },
+  "provider_fastmail_hint": {
+    "message": "Fastmail 账号"
+  },
+  "provider_jianguoyun_hint": {
+    "message": "坚果云账号"
+  },
+  "provider_github_hint": {
+    "message": "私有仓库"
+  },
+  "provider_gitea_desc": {
+    "message": "你的同步数据存放在你自己的 Gitea 或 Forgejo 服务器上的一个私有仓库中，Kesonode 通过访问令牌进行访问。"
+  },
+  "provider_gitea_hint": {
+    "message": "你自己的 Git 服务器"
+  },
+  "provider_gitea_note": {
+    "message": "在你的服务器上的“设置 → 应用”中创建令牌，并将 repository 权限设为读写。然后在浏览器询问时，允许 Kesonode 访问你的服务器。"
+  },
+  "opt_gitea_token_label": {
+    "message": "访问令牌"
+  },
+  "gitea_token_link": {
+    "message": "在你的服务器上创建访问令牌 →"
+  },
+  "gitea_err_http": {
+    "message": "Kesonode 不会通过 http:// 连接 Gitea 或 Forgejo 服务器，因为每次请求都会以未加密的方式发送您的访问令牌。请使用 https:// 地址。http:// 仅适用于本机上的服务器（localhost）。"
+  },
+  "gitea_err_perms": {
+    "message": "Kesonode 需要访问你的 Gitea 或 Forgejo 服务器的权限。请在浏览器询问时允许，然后重试。"
+  },
+  "gitea_err_perms_no_prompt": {
+    "message": "此浏览器无法显示权限提示，因此 Kesonode 无法请求访问您的 Gitea 或 Forgejo 服务器。请在浏览器扩展设置的 Kesonode 权限页面中授予权限，然后重试。"
+  },
+  "gitea_err_bad_url": {
+    "message": "请输入你的服务器地址，例如 git.example.com。"
+  },
+  "provider_s3_label": {
+    "message": "S3 兼容存储"
+  },
+  "provider_s3_desc": {
+    "message": "你的同步数据存放在 Amazon S3 或其他 S3 兼容服务（如 MinIO、RustFS、Cloudflare R2、Backblaze B2 或 Wasabi）的存储桶中，Kesonode 通过访问密钥进行访问。"
+  },
+  "provider_s3_hint": {
+    "message": "MinIO, R2, B2, Wasabi"
+  },
+  "provider_s3_note": {
+    "message": "请先创建存储桶：Kesonode 不会自动创建。为访问密钥授予在其中列出、读取、写入和删除对象的权限；如使用 Amazon S3，请将“端点”留空。然后在浏览器询问时，允许 Kesonode 访问你的服务器。"
+  },
+  "opt_s3_endpoint_label": {
+    "message": "端点"
+  },
+  "opt_s3_bucket_label": {
+    "message": "存储桶"
+  },
+  "opt_s3_access_key_label": {
+    "message": "访问密钥 ID"
+  },
+  "opt_s3_secret_label": {
+    "message": "秘密访问密钥"
+  },
+  "opt_s3_prefix_label": {
+    "message": "路径前缀"
+  },
+  "opt_s3_path_style_label": {
+    "message": "路径样式访问"
+  },
+  "opt_s3_path_style_desc": {
+    "message": "以 服务器/存储桶 而不是 存储桶.服务器 的形式访问存储桶。MinIO、RustFS 等自托管服务器需要开启，Amazon S3 需要关闭。"
+  },
+  "s3_err_http": {
+    "message": "Kesonode 不会通过 http:// 连接 S3 服务器，因为你的同步数据和签名请求都会以未加密的方式传输。请使用 https:// 地址。http:// 仅适用于本机上的服务器（localhost）。"
+  },
+  "s3_err_perms": {
+    "message": "Kesonode 需要访问你的 S3 服务器的权限。请在浏览器询问时允许，然后重试。"
+  },
+  "s3_err_perms_no_prompt": {
+    "message": "此浏览器无法显示权限提示，因此 Kesonode 无法请求访问你的 S3 服务器。请在浏览器扩展设置的 Kesonode 权限页面中授予权限，然后重试。"
+  },
+  "s3_err_bad_settings": {
+    "message": "请填写存储桶和两个密钥，并检查端点：应为 s3.example.com 这样的地址，使用 Amazon S3 时留空。"
+  },
+  "provider_webdav_hint": {
+    "message": "任意 WebDAV 服务器"
+  },
+  "onb_feature_encryption": {
+    "message": "可选的端对端加密，在后面的步骤中设置。"
+  },
+  "opt_drive_unavailable_short": {
+    "message": "此浏览器不可用"
+  },
+  "onb_done_backend": {
+    "message": "存储已成功连接"
+  },
+  "onb_done_autosync": {
+    "message": "同步在后台自动运行"
+  },
+  "onb_done_adjust": {
+    "message": "您可以随时更改设置"
+  },
+  "webdav_err_http": {
+    "message": "Kesonode 不会通过 http:// 连接 WebDAV 服务器，因为每次请求都会以未加密的方式发送您的用户名和密码。请使用 https:// 地址。http:// 仅适用于本机上的服务器（localhost）。"
+  },
+  "opt_unsaved_changes": {
+    "message": "本页或其他设置页中有未保存的更改，保存时会一并应用。"
+  },
+  "opt_test_connection": {
+    "message": "测试连接"
+  },
+  "opt_restore_pinned_label": {
+    "message": "恢复固定的标签页"
+  },
+  "opt_restore_pinned_desc": {
+    "message": "固定的标签页通常是各设备自己的，例如邮箱或日历，因此恢复时会跳过它们。开启后，它们也会打开，并保持固定。"
+  },
+  "opt_paused_label": {
+    "message": "同步已暂停"
+  },
+  "opt_paused_desc": {
+    "message": "已在弹窗中暂停。“更改时同步”和“自动同步”会等到你恢复。“立即同步”仍然可用。"
+  },
+  "opt_send_menu_label": {
+    "message": "在右键菜单中显示“发送到设备”"
+  },
+  "opt_send_menu_desc": {
+    "message": "右键点击网页或链接时显示“发送到设备”。无论是否开启，弹窗中的纸飞机按钮都可以使用。"
+  },
+  "popup_send_done": {
+    "message": "已发送到 $DEVICE$。它会在该设备下次同步时打开。",
+    "placeholders": {
+      "device": {
+        "content": "$1",
+        "example": "Laptop"
+      }
+    }
+  },
+  "popup_send_later": {
+    "message": "无法连接到你的存储，标签页将随下次同步发送。"
+  },
+  "send_menu_title": {
+    "message": "发送到设备"
+  },
+  "popup_send_label": {
+    "message": "发送此标签页"
   }
 }

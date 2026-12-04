@@ -41,6 +41,17 @@ export interface OnboardingDraft {
   githubToken: string;
   githubRepo: string;
   githubBranch: string;
+  // Gitea / Forgejo and S3 keep their own fields, not GitHub's: a token typed for one
+  // forge must never be sent to the other, and a draft has to survive a reload mid-setup.
+  giteaUrl: string;
+  giteaToken: string;
+  giteaRepo: string;
+  giteaBranch: string;
+  s3Endpoint: string;
+  s3Region: string;
+  s3Bucket: string;
+  s3AccessKeyId: string;
+  s3SecretAccessKey: string;
   webdavUrl: string;
   webdavUser: string;
   webdavPass: string;
@@ -103,6 +114,15 @@ function validDraft(raw: Partial<OnboardingDraft>, now: number): OnboardingDraft
     githubToken: str(raw.githubToken),
     githubRepo: str(raw.githubRepo),
     githubBranch: str(raw.githubBranch) || "main",
+    giteaUrl: str(raw.giteaUrl),
+    giteaToken: str(raw.giteaToken),
+    giteaRepo: str(raw.giteaRepo),
+    giteaBranch: str(raw.giteaBranch) || "main",
+    s3Endpoint: str(raw.s3Endpoint),
+    s3Region: str(raw.s3Region),
+    s3Bucket: str(raw.s3Bucket),
+    s3AccessKeyId: str(raw.s3AccessKeyId),
+    s3SecretAccessKey: str(raw.s3SecretAccessKey),
     webdavUrl: str(raw.webdavUrl),
     webdavUser: str(raw.webdavUser),
     webdavPass: str(raw.webdavPass),

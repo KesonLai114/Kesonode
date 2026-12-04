@@ -37,7 +37,8 @@
     "identity",
     "alarms",
     "notifications",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "contextMenus"
   ],
   "optional_permissions": [
     "history",

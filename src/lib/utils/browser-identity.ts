@@ -122,6 +122,17 @@ export function readDeviceBrowser(raw: unknown): DeviceBrowser | null {
   return clean ? { engine: engine as BrowserEngine, name: clean } : { engine: engine as BrowserEngine };
 }
 
+/**
+ * Is this Opera, or a build of it (Opera GX names itself "Opera GX")? Opera keeps Speed
+ * Dials, Pinboards and a Trash in the bookmark tree and moves a removed bookmark into the
+ * Trash instead of deleting it, so the bookmark code has to know.
+ */
+export function isOpera(): boolean {
+  const nav = (globalThis as { navigator?: NavigatorLike }).navigator;
+  if (nav?.userAgentData?.brands?.some((b) => /^Opera\b/.test(b.brand))) return true;
+  return /\bOPR\//.test(nav?.userAgent ?? "");
+}
+
 /** The engine as people know it. Proper names, so never translated. */
 export const ENGINE_LABEL: Record<BrowserEngine, string> = {
   chromium: "Chromium",

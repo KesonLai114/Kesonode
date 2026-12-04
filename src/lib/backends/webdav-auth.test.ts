@@ -205,3 +205,22 @@ describe("WebDAV 401: a refused SCHEME is not a wrong password", () => {
     expect(calls[0].cache).toBe("no-store");
   });
 });
+
+describe("WebDAV requests never carry the browser's cookies", () => {
+  it("sets credentials: omit on every request, including uploads", async () => {
+    const initSeen: RequestInit[] = [];
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+      initSeen.push(init ?? {});
+      return Promise.resolve({
+        ok: true,
+        status: 207,
+        headers: new Headers(),
+        text: () => Promise.resolve(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"></d:multistatus>`),
+      } as Response);
+    });
+
+    await new WebDAVBackend(config("ben", "correct-password")).upload(packet());
+    expect(initSeen.length).toBeGreaterThan(0);
+    expect(initSeen.every((i) => i.credentials === "omit")).toBe(true);
+  });
+});

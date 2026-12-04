@@ -6,15 +6,65 @@ export class HttpError extends Error {
    * The server is metering us, not refusing this one request: a 429 anywhere, or
    * Nutstore's 403 standing in for one. Automatic sync parks itself for a whole
    * window when it sees this, instead of spending the next window's quota too.
+   *
+   * `retryAfterMs` is the server's own Retry-After when it gave one. Honoured only when the
+   * error is not `rateLimited` — a metered backend wants the whole window to pass, not one
+   * polite pause followed by another billable request.
    */
   constructor(
     public readonly status: number,
     message?: string,
     public readonly rateLimited = false,
+    public readonly retryAfterMs?: number,
   ) {
     super(message ?? `HTTP ${status}`);
     this.name = "HttpError";
   }
+}
+
+/**
+ * How long a storage request waits for the server to start answering. Kesonode set no
+ * limit, so one unanswered request held the sync (and every later "Already syncing"
+ * tick) for as long as the worker lived. Chromium stops a service worker whose fetch()
+ * takes more than 30 seconds to answer, killing the sync halfway and leaving the popup
+ * on "Syncing". This times the wait for the response, not the download of its body: a
+ * large history file on a slow line may take longer and is not a hang.
+ */
+export const RESPONSE_TIMEOUT_MS = 25_000;
+
+/** The storage did not start answering within `RESPONSE_TIMEOUT_MS`. */
+export class ResponseTimeoutError extends Error {
+  constructor(public readonly host: string, public readonly ms: number) {
+    super(`${host || "The storage server"} did not answer within ${Math.round(ms / 1000)} seconds. Kesonode tries again at the next sync.`);
+    this.name = "ResponseTimeoutError";
+  }
+}
+
+/** `fetch` for storage and sign-in requests, given up after `ms` without a response. */
+export async function timedFetch(url: Parameters<typeof fetch>[0], init: RequestInit = {}, ms = RESPONSE_TIMEOUT_MS): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } catch (err) {
+    if (ctrl.signal.aborted) {
+      let host = "";
+      try { host = new URL(String(url)).host; } catch { /* a relative or odd URL */ }
+      throw new ResponseTimeoutError(host, ms);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A response's `Retry-After` in milliseconds (delta-seconds or HTTP date). */
+export function retryAfterMs(res: Response, now = Date.now()): number | undefined {
+  const raw = res.headers?.get?.("Retry-After")?.trim();
+  if (!raw) return undefined;
+  if (/^\d+$/.test(raw)) return Number(raw) * 1000;
+  const at = Date.parse(raw);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - now);
 }
 
 /**
@@ -83,8 +133,13 @@ export async function withRetry<T>(
       // deterministic failure just wastes time and rate-limit budget.
       if (attempt === maxAttempts || !shouldRetry(lastError)) break;
 
+      const asked = lastError instanceof HttpError ? lastError.retryAfterMs : undefined;
+      // A metered server wants the whole window, and a request asking for longer than we
+      // would ever wait belongs to the next sync, not to this one.
+      if (asked !== undefined && (asked > maxDelayMs || (lastError instanceof HttpError && lastError.rateLimited))) break;
+
       const delay = Math.min(baseDelayMs * Math.pow(2, attempt - 1), maxDelayMs);
-      const finalDelay = jitter ? delay * (0.5 + Math.random() * 0.5) : delay;
+      const finalDelay = asked !== undefined ? asked : jitter ? delay * (0.5 + Math.random() * 0.5) : delay;
 
       onRetry?.(attempt, lastError);
       await sleep(finalDelay);

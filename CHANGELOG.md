@@ -37,6 +37,62 @@ All notable changes to Konode. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+
+- **Three more storage backends: Dropbox, Gitea / Forgejo, and S3-compatible storage.**
+  Dropbox is an App-folder app that signs in through the same auth window Drive uses, so
+  there is no address or token to type and its access cannot reach anything outside
+  `Apps/Kesonode`. Gitea / Forgejo reuses GitHub's contents API against the user's own
+  instance, with its own config block so a token typed for one forge is never sent to the
+  other. S3 covers Amazon S3 and everything that speaks its API (MinIO, RustFS, R2, B2,
+  Wasabi): SigV4 signing written out by hand, `ETag` as the change marker, and path-style
+  addressing on by default for a custom endpoint. All three follow the compatibility mode
+  like every other backend, so they read and write the same folder and prefixes.
+
+- **Send to device.** A paper-plane button in the popup and an optional right-click item
+  hand one tab to another device: the sender queues it under `konode_sent_<device>.json`
+  (encrypted in the same packet when E2EE is on), the receiver opens it and writes back the
+  IDs it has shown, and both sides clear entries after 14 days. The menu item can be turned
+  off in Settings.
+
+- **Pause automatic sync.** The popup can hold periodic and bookmark-triggered syncs for a
+  while without giving up the backend, and Settings says so with a way to resume. "Sync now"
+  keeps working while paused: the point is to stop the background chatter, not to remove the
+  button.
+
+### Changed
+
+- **Restoring a peer session no longer opens its pinned tabs by default.** Pinned tabs are
+  usually a device's own app tabs (mail, a calendar), whose addresses drift, so they came
+  back beside the identical tab already pinned here. A new switch under Settings → Synced
+  content → Open tabs brings them back, pinned.
+
+- **The storage picker is a grid of tiles with the chosen provider's settings in a panel
+  under its row, instead of a stack of expanding cards.** With eleven providers, one open
+  card pushed most of the choices below the fold. Each tile leads with what a choice between
+  providers actually is — the account or the server — and the long description waits in the
+  panel.
+
+- **An unchanged peer file is no longer downloaded again.** Drive, Dropbox, GitHub, Gitea
+  and S3 are asked only for what changed (`content_hash` / `rev` / ETag / blob SHA); WebDAV
+  bookmarks remain a deliberate exception, because the order-convergence pass has to read
+  that file to keep two devices from disagreeing about a folder's order.
+
+- **Publishing history costs one walk of the local history index per cycle**, and the
+  expensive rebuild is throttled to once every fifteen minutes (a manual "Sync now" always
+  publishes).
+
+### Fixed
+
+- Upstream fixes ported: response timeouts on every storage request (`timedFetch`), the
+  server's own `Retry-After` honoured, WebDAV requests sent without ambient credentials,
+  a sign-in window that closes at once reported as such instead of as a cancel, an empty
+  GitHub repository treated as ready rather than broken, and a badge that no longer counts a
+  sync that never ran.
+- **Bookmarks: an Opera / Vivaldi Trash folder no longer leaks into the tree**, a
+  re-delivered bookmark no longer creates a permanent twin mid-retry, and a bookmark that
+  left this device is recorded from the live tree instead of from a snapshot.
+
 ## [1.5.29] - 2026-11-26
 
 ### Fixed

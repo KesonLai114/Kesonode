@@ -1,7 +1,18 @@
-import type { IBackend, BackendConfig, DataType, ListedFile, SyncPacket } from "@/lib/types";
+import type { IBackend, BackendConfig, DataType, ListedFile, PeerFile, PeerPull, SyncPacket } from "@/lib/types";
 import { withRetry, withPeerRetry, HttpError, rateLimitMessage } from "@/lib/utils/retry";
 import { logger } from "@/lib/utils/logger";
 import { observedFetch } from "@/lib/utils/server-clock";
+
+/**
+ * Every WebDAV request goes through here so none of them carries the browser's cookies.
+ * Kesonode authenticates with the Basic header alone: a session cookie can make Nextcloud
+ * treat the request as a browser session and refuse it for want of a CSRF token, which used
+ * to surface as "Authentication failed. Check username/password" for a correct password.
+ */
+function webdavFetch(...args: Parameters<typeof fetch>): Promise<Response> {
+  const init: RequestInit = { ...(args[1] ?? {}), credentials: "omit" };
+  return observedFetch(args[0], init);
+}
 import { isSecureBackendUrl } from "@/lib/utils/url";
 import { utf8ToBase64 } from "@/lib/utils/base64";
 import { folderPath, isPeerFileName, packetFileName, peerDeviceIdFromName } from "@/lib/compat/protocol";
@@ -65,6 +76,8 @@ interface DavEntry {
   href: string;
   modified: number | null;
   size: number | null;
+  /** Strong ETag from the listing; weak ones count as none. */
+  etag: string | null;
 }
 
 /**
@@ -89,9 +102,22 @@ function parseDavEntries(xml: string): DavEntry[] {
       href: href[1].trim(),
       modified: Number.isNaN(t) ? null : t,
       size: Number.isNaN(size) ? null : size,
+      etag: etagOf(block[1]),
     });
   }
   return out;
+}
+
+/** A strong ETag, verbatim. A weak one promises equivalence, not identical bytes. */
+function etagOf(block: string): string | null {
+  const m = /<(?:[a-z0-9]+:)?getetag[^>]*>([^<]*)<\/(?:[a-z0-9]+:)?getetag>/i.exec(block);
+  const etag = m?.[1].trim() ?? "";
+  return etag && !/^W\//i.test(etag) ? etag : null;
+}
+
+/** The ETag each PROPFIND row carries, for the engine's unchanged-file check. */
+export function parsePropfindEtags(xml: string): Array<{ name: string; href: string; etag: string | null }> {
+  return parseDavEntries(xml).map(({ name, href, etag }) => ({ name, href, etag }));
 }
 
 export class WebDAVBackend implements IBackend {
@@ -273,7 +299,7 @@ export class WebDAVBackend implements IBackend {
   private async ensureFolder(): Promise<void> {
     // MKCOL creates the folder if it doesn't exist
     // 405 = already exists, which is fine
-    const res = await observedFetch(this.baseUrl, {
+    const res = await webdavFetch(this.baseUrl, {
       method: "MKCOL",
       headers: this.headers(),
     });
@@ -310,7 +336,7 @@ export class WebDAVBackend implements IBackend {
     // Don't guess from the status code, though: WebDAV servers answer MKCOL with a wide
     // spread of codes, and a 403 can mean "you may not create it" on a collection that
     // already exists. Ask.
-    const check = await observedFetch(this.baseUrl + "/", {
+    const check = await webdavFetch(this.baseUrl + "/", {
       method: "PROPFIND",
       headers: { ...this.headers(), Depth: "0" },
       cache: "no-store",
@@ -366,10 +392,10 @@ export class WebDAVBackend implements IBackend {
 
   private async fetchListing(): Promise<DavEntry[]> {
     this.guardRateLimit();
-    const res = await observedFetch(this.baseUrl + "/", {
+    const res = await webdavFetch(this.baseUrl + "/", {
       method: "PROPFIND",
       headers: { ...this.headers(), Depth: "1" },
-      body: `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:displayname/><d:getlastmodified/><d:getcontentlength/></d:prop></d:propfind>`,
+      body: `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:displayname/><d:getlastmodified/><d:getcontentlength/><d:getetag/></d:prop></d:propfind>`,
       cache: "no-store",
     });
     // 404 = the sync folder doesn't exist yet (no peers).
@@ -419,7 +445,7 @@ export class WebDAVBackend implements IBackend {
     await withRetry(async () => {
       this.guardRateLimit();
       const name = packetFileName(packet.data_type, packet.device_id);
-      const res = await observedFetch(`${this.baseUrl}/${name}`, {
+      const res = await webdavFetch(`${this.baseUrl}/${name}`, {
         method: "PUT",
         headers: this.headers(),
         body: JSON.stringify(packet, null, 2),
@@ -435,12 +461,22 @@ export class WebDAVBackend implements IBackend {
     });
   }
 
-  async downloadAll(data_type: DataType, excludeDeviceId?: string): Promise<SyncPacket[]> {
+  /**
+   * One pull, shared by `downloadAll` and the engine's conditional pull.
+   *
+   * `known` switches on the ETag check: a file whose listing marker equals the remembered
+   * one is reported in `unchanged` and never fetched. `downloadAll` passes no `known` and
+   * keeps its older modification-time/size cache, so callers that bypass the engine still
+   * get the shortcut they had before.
+   */
+  private async pull(
+    data_type: DataType, excludeDeviceId: string | undefined,
+    known?: Record<string, string>,
+  ): Promise<PeerPull> {
     return withRetry(async () => {
       // One PROPFIND for the whole cycle: the listing is cached on the instance, and
       // every list in this cycle asks the server the same question.
       const entries = await this.folderListing();
-
       const peers = entries.filter((e) => {
         if (!isPeerFileName(e.name, data_type)) return false;
         // Exclude by DEVICE ID, not by exact file name: an isolated-mode device may
@@ -448,7 +484,8 @@ export class WebDAVBackend implements IBackend {
         return !(excludeDeviceId && peerDeviceIdFromName(e.name, data_type) === excludeDeviceId);
       });
 
-      const packets: SyncPacket[] = [];
+      const fetched: PeerPull["fetched"] = [];
+      const unchanged: PeerFile[] = [];
       // Packets downloaded in THIS cycle, written to the local cache in one go after the
       // loop rather than re-reading and re-writing a multi-megabyte value per file.
       const fresh: { name: string; version: string; packet: SyncPacket }[] = [];
@@ -460,12 +497,17 @@ export class WebDAVBackend implements IBackend {
       // that leave this origin or are not a secure scheme.
       const baseOrigin = new URL(this.w.url).origin;
       for (const entry of peers) {
+        const deviceId = peerDeviceIdFromName(entry.name, data_type);
+        if (!deviceId) continue;
+        const marker = entry.etag;
+        if (known && marker && known[deviceId] === marker) {
+          // A WebDAV ETag is only a hint: the engine settles it before trusting it.
+          unchanged.push({ device_id: deviceId, marker, exact: false });
+          continue;
+        }
         const href = entry.href;
         let fullUrl: string;
         try { fullUrl = new URL(href, this.w.url).href; } catch {
-          // Recorded, not just skipped: a peer file the listing named and we then dropped
-          // is exactly the "Synced, with one device missing" report failedPeers exists to
-          // prevent. Also what turns a first-sync "nothing could be read" into a reason.
           this.failedPeers.push(`${entry.name} (unparseable href)`);
           continue;
         }
@@ -475,9 +517,6 @@ export class WebDAVBackend implements IBackend {
           continue;
         }
         if (target.origin !== baseOrigin || !isSecureBackendUrl(fullUrl)) {
-          // The one cause of this that is worth naming to the user: a NAS or reverse proxy
-          // whose PROPFIND answers with hrefs on another scheme/port/host. The storage is
-          // reachable, the login is fine, and every peer file is refused all the same.
           this.failedPeers.push(
             `${entry.name} (the server listed it on ${target.origin} instead of ${baseOrigin}, and credentials are not sent there)`
           );
@@ -487,7 +526,7 @@ export class WebDAVBackend implements IBackend {
           );
           continue;
         }
-        if (packets.length >= MAX_PEER_FILES) {
+        if (fetched.length >= MAX_PEER_FILES) {
           logger.warn(
             "WebDAV.downloadAll",
             `Stopping after ${MAX_PEER_FILES} peer files to avoid a runaway download loop.`
@@ -495,25 +534,14 @@ export class WebDAVBackend implements IBackend {
           break;
         }
 
-        // ── The unchanged-file shortcut ────────────────────────────────────
-        // A peer file that has not changed since we last downloaded it is merged from
-        // the local copy instead of from the network. The bytes are the same ones the
-        // server would have sent, so the merge, the conflict resolution and the
-        // bulk-delete guard all still run — only the round trip is saved, and that is
-        // the difference between fitting inside Nutstore's 600-requests-per-30-minutes
-        // free quota and blowing straight through it every single minute.
-        //
-        // The listing has to carry a modification time for this to be possible; the
-        // GitHub-style listings that carry none simply never hit this path.
-        // A pure bookmark reorder changes neither byte length nor (on a server with
-        // second-resolution mtime) the modification time: `m…s…` can be identical
-        // while the file's tree order and placement timestamps are new. Serving the
-        // cached packet then silently drops the reorder forever. Bookmark peer files
-        // therefore always take the round trip; other data types keep the shortcut.
-        const version = data_type === "bookmarks" ? "" : peerFileVersion(entry.modified, entry.size);
+        // The legacy cache applies only to plain downloadAll. A pure bookmark reorder
+        // changes neither byte length nor a second-resolution mtime, so bookmarks always
+        // take the round trip there. The conditional pull uses the ETag instead.
+        const version = !known && data_type !== "bookmarks"
+          ? peerFileVersion(entry.modified, entry.size) : "";
         const cached = version ? await cachedPeerPacket(entry.name, version, scope) : null;
         if (cached) {
-          packets.push(cached);
+          fetched.push({ packet: cached, file: { device_id: deviceId, marker: null, exact: false } });
           continue;
         }
 
@@ -523,7 +551,7 @@ export class WebDAVBackend implements IBackend {
           // without re-running the whole listing.
           r = await withPeerRetry(async () => {
             this.guardRateLimit();
-            const res = await observedFetch(fullUrl, {
+            const res = await webdavFetch(fullUrl, {
               headers: { Authorization: this.authHeader() },
               cache: "no-store", // avoid a stale peer file from the browser HTTP cache
             });
@@ -531,10 +559,6 @@ export class WebDAVBackend implements IBackend {
             return res;
           });
         } catch (err) {
-          // NOT silent, and no longer just a log line: record it so the engine reports a
-          // degraded sync as an ERROR instead of "Synced" with fewer devices than the
-          // folder holds. Degraded, not fatal — one unreadable file must not stop the
-          // other peers from being merged.
           const detail = err instanceof HttpError
             ? `HTTP ${err.status}`
             : err instanceof Error ? err.message : String(err);
@@ -549,55 +573,47 @@ export class WebDAVBackend implements IBackend {
         // 避免恶意/畸形后端用超大文件耗尽内存、拖死 Service Worker。
         const lenHeader = r?.headers?.get("content-length");
         if (lenHeader && Number(lenHeader) > MAX_PACKET_BYTES) {
-          // Reported, not just skipped. Every cycle would otherwise drop this peer in
-          // silence while the sync said "Synced" — one browser's data simply never
-          // merging, for as long as the file stays that big.
           this.failedPeers.push(`${entry.name} (${lenHeader} bytes, over the ${Math.round(MAX_PACKET_BYTES / 1024 / 1024)} MB limit)`);
-          logger.warn(
-            "WebDAV.downloadAll",
-            `Skipping oversized peer file (${lenHeader} bytes): ${entry.name}`
-          );
+          logger.warn("WebDAV.downloadAll", `Skipping oversized peer file (${lenHeader} bytes): ${entry.name}`);
           continue;
         }
         const body = await r.text();
         if (body.length > MAX_PACKET_BYTES) {
           this.failedPeers.push(`${entry.name} (${body.length} bytes, over the ${Math.round(MAX_PACKET_BYTES / 1024 / 1024)} MB limit)`);
-          logger.warn(
-            "WebDAV.downloadAll",
-            `Skipping oversized peer file (${body.length} bytes): ${entry.name}`
-          );
+          logger.warn("WebDAV.downloadAll", `Skipping oversized peer file (${body.length} bytes): ${entry.name}`);
           continue;
         }
         try {
           const packet = JSON.parse(body) as SyncPacket;
-          packets.push(packet);
-          // Remember it, so the next cycle can merge it without another request.
+          fetched.push({ packet, file: { device_id: deviceId, marker, exact: false } });
           if (version) fresh.push({ name: entry.name, version, packet });
         } catch {
-          // A corrupt/partial file (e.g. trailing junk from a non-truncating write)
-          // must not abort the whole sync — skip it; the owner rewrites it next sync.
-          // Name only: an href is a full DAV path, which on Nextcloud/ownCloud embeds
-          // the account username (see the note in upload()).
-          //
-          // Recorded as a failed peer because "the owner rewrites it next sync" is only
-          // true if its payload CHANGES: `uploadIfChanged` skips an unchanged payload, so
-          // a file that is corrupt at rest can sit there for months. Silently skipping it
-          // meant a permanent divergence that the UI called a clean sync.
           this.failedPeers.push(`${entry.name} (unreadable JSON)`);
           logger.warn("WebDAV.downloadAll", `Skipping unreadable sync file: ${entry.name}`);
         }
       }
       // One write for everything this cycle read. A file whose bytes were served from
       // the cache is already in the map, so it costs nothing to leave it out here.
-      await rememberPeerPackets(scope, fresh);
-      return packets;
+      if (!known) await rememberPeerPackets(scope, fresh);
+      return { fetched, unchanged };
     });
+  }
+
+  async downloadAll(data_type: DataType, excludeDeviceId?: string): Promise<SyncPacket[]> {
+    return (await this.pull(data_type, excludeDeviceId)).fetched.map((f) => f.packet);
+  }
+
+  /** The ETag in the listing stands in for a download until the engine settles it. */
+  async downloadChanged(
+    data_type: DataType, excludeDeviceId: string, known: Record<string, string>
+  ): Promise<PeerPull> {
+    return this.pull(data_type, excludeDeviceId, known);
   }
 
   async putFile(name: string, content: string): Promise<void> {
     await withRetry(async () => {
       this.guardRateLimit();
-      const res = await observedFetch(`${this.baseUrl}/${name}`, { method: "PUT", headers: this.headers(), body: content });
+      const res = await webdavFetch(`${this.baseUrl}/${name}`, { method: "PUT", headers: this.headers(), body: content });
       if (!res.ok) this.fail(res, "PUT");
       this.invalidateListing();
     });
@@ -606,7 +622,7 @@ export class WebDAVBackend implements IBackend {
   async getFile(name: string): Promise<string | null> {
     return withRetry(async () => {
       this.guardRateLimit();
-      const res = await observedFetch(`${this.baseUrl}/${name}`, { headers: this.headers(), cache: "no-store" });
+      const res = await webdavFetch(`${this.baseUrl}/${name}`, { headers: this.headers(), cache: "no-store" });
       if (res.status === 404) return null;
       if (!res.ok) this.fail(res, "GET");
       return res.text();
@@ -621,7 +637,7 @@ export class WebDAVBackend implements IBackend {
   async getFileVersion(name: string): Promise<string | null> {
     return withRetry(async () => {
       this.guardRateLimit();
-      const res = await observedFetch(`${this.baseUrl}/${name}`, {
+      const res = await webdavFetch(`${this.baseUrl}/${name}`, {
         method: "HEAD", headers: this.headers(), cache: "no-store",
       });
       if (res.status === 404) return null;
@@ -645,7 +661,7 @@ export class WebDAVBackend implements IBackend {
         // `If-None-Match: *` for a file that must not exist yet; `If-Match` otherwise.
         [version === null ? "If-None-Match" : "If-Match"]: version === null ? "*" : version,
       };
-      const res = await observedFetch(`${this.baseUrl}/${name}`, {
+      const res = await webdavFetch(`${this.baseUrl}/${name}`, {
         method: "PUT", headers, body: content,
       });
       if (res.status === 412) return false;
@@ -676,7 +692,7 @@ export class WebDAVBackend implements IBackend {
   async deleteFile(name: string): Promise<void> {
     await withRetry(async () => {
       this.guardRateLimit();
-      const res = await observedFetch(`${this.baseUrl}/${name}`, { method: "DELETE", headers: this.headers() });
+      const res = await webdavFetch(`${this.baseUrl}/${name}`, { method: "DELETE", headers: this.headers() });
       if (!res.ok && res.status !== 404) this.fail(res, "DELETE");
       // The folder no longer holds what the cached listing says it holds.
       this.invalidateListing();
@@ -688,7 +704,7 @@ export class WebDAVBackend implements IBackend {
     try {
       if (!isSecureBackendUrl(this.w.url)) return { ok: false, message: INSECURE_URL_MSG };
       // This doubles as the clock measurement's ping; a cached Date would be stale.
-      const res = await observedFetch(this.w.url, {
+      const res = await webdavFetch(this.w.url, {
         method: "PROPFIND",
         headers: { ...this.headers(), Depth: "0" },
         body: `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:displayname/></d:prop></d:propfind>`,

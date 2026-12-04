@@ -57,6 +57,7 @@ describe("GitHub folder and branch names reach the right URL", () => {
 
     expect(calls.map((c) => c.url)).toEqual([
       "https://api.github.com/repos/owner/repo",
+      "https://api.github.com/repos/owner/repo/branches?per_page=1",
       "https://api.github.com/repos/owner/repo/contents/a%20b/konode_snap_kept_1.json",
     ]);
     expect(calls.at(-1)!.body).toMatchObject({ sha: "sha-old", branch: "main" });

@@ -3,7 +3,7 @@ import type {
   BookmarkExclusion,
   BookmarkOrderMode,
   KeptShellRecord,
-  CreatedRecord,
+  CreatedRecord, MergeDateRecord,
   PeerRemovalRecord,
   DataType,
   SyncPacket,
@@ -27,6 +27,7 @@ import type {
   SettingsBackup,
   BackendConfig,
 } from "@/lib/types";
+import type { TrashMark } from "@/lib/utils/bookmark-roots";
 import { browser } from "@/lib/utils/ext";
 import { BACKEND_LABEL } from "@/lib/constants";
 import { setCompatMode } from "@/lib/compat/protocol";
@@ -268,6 +269,8 @@ export const KEYS = {
   BOOKMARK_APPEARED: "konode_bm_appeared",
   BOOKMARK_KEPT_SHELLS: "konode_bm_kept_shells",
   BOOKMARK_CREATED: "konode_bm_created",
+  BOOKMARK_MERGE_DATES: "konode_bm_merge_dates",
+  BOOKMARK_TRASH: "konode_bm_trash",
   BOOKMARK_PEER_REMOVED: "konode_bm_peer_removed",
   // Superseded by the backend-side `konode_snap_index.json`, which every device can
   // read. Kept only so the one-time migration in sync/snapshots.ts can drain the
@@ -295,7 +298,18 @@ export const KEYS = {
   HIST_IMPORTED: "konode_hist_imported",
   HIST_REJECTED: "konode_hist_rejected",
   HIST_VISITTIME_OK: "konode_hist_visittime_ok",
+  HIST_APPLIED: "konode_hist_applied",
+  HIST_REACH: "konode_hist_reach",
+  HIST_PUBLISHED: "konode_hist_published",
+  // One key per data type, `konode_peer_files_<type>` (#96).
+  PEER_FILES_PREFIX: "konode_peer_files_",
   TABS_SINGLE_OPEN: "konode_tabs_single_open",
+  // Send to device (#92). All four are device-local working state; the sent tab itself
+  // travels in the backend's per-device sent-tabs file, never in a SyncPacket.
+  SENT_OUT: "konode_sent_out",
+  SENT_OPENED: "konode_sent_opened",
+  SENT_SYNC: "konode_sent_sync",
+  SEND_TARGETS: "konode_send_targets",
   REMOTE_SESSIONS: "konode_remote_sessions",
   REMOTE_EXTENSIONS: "konode_remote_extensions",
   UPLOAD_CHECKSUMS: "konode_upload_checksums",
@@ -341,6 +355,7 @@ export const KEYS = {
   // known-length window, this one is "the same error, again". Device-local only.
   SYNC_FAILURE: "konode_sync_failure",
   GDRIVE_SESSION: "konode_gdrive_session",
+  DROPBOX_SESSION: "konode_dropbox_session",
   GDRIVE_FOLDER: "konode_gdrive_folder",
   ONBOARDING_DRAFT: "konode_onboarding_draft",
   // The one-time rating card (lib/rate-prompt.ts). Two keys because two contexts write:
@@ -641,7 +656,7 @@ const arrayOf = (check: (v: unknown) => boolean) => (v: unknown): boolean =>
   Array.isArray(v) && v.every(check);
 
 const DATA_TYPES: readonly string[] = ["bookmarks", "history", "sessions", "extensions"];
-const BACKEND_TYPES: readonly string[] = ["gdrive", "webdav", "github"];
+const BACKEND_TYPES: readonly string[] = ["gdrive", "webdav", "github", "gitea", "dropbox", "s3"];
 const CONFLICT_STRATEGIES: readonly string[] = ["lww", "prefer-local", "prefer-remote", "manual"];
 const COMPAT_MODES: readonly string[] = ["upstream", "isolated", "standalone"];
 
@@ -657,11 +672,17 @@ const isSafeSubPath = (v: unknown): boolean =>
 const backendTargetSafe = (b: Record<string, unknown>): boolean => {
   const w = isRecord(b.webdav) ? b.webdav : null;
   const g = isRecord(b.github) ? b.github : null;
+  const gt = isRecord(b.gitea) ? b.gitea : null;
+  const s3 = isRecord(b.s3) ? b.s3 : null;
   if (w && !isSafeSubPath(w.path)) return false;
   if (g && !isSafeSubPath(g.path)) return false;
-  if (w && isString(w.url) && w.url !== "") {
+  if (gt && !isSafeSubPath(gt.path)) return false;
+  // An endpoint or instance address is where an authenticated request goes, so it gets
+  // the same scheme check as a WebDAV URL: http only where the manifest could grant it.
+  for (const url of [w?.url, gt?.url, s3?.endpoint]) {
+    if (!isString(url) || url === "") continue;
     try {
-      const protocol = new URL(w.url).protocol;
+      const protocol = new URL(url).protocol;
       if (protocol !== "http:" && protocol !== "https:") return false;
     } catch {
       return false;
@@ -699,6 +720,9 @@ export const SETTINGS_BACKUP_SCHEMA: Record<keyof SyncSettings, BackupField> = {
   encryption_passphrase: { validate: isString },
   onboarding_completed: { validate: isBoolean },
   compat_mode: { validate: oneOf(COMPAT_MODES) },
+  send_context_menu: { validate: isBoolean },
+  sync_paused: { validate: isBoolean },
+  restore_pinned_tabs: { validate: isBoolean },
   guard_enabled: { validate: isBoolean },
   // Capped so a typo can't disable the guard entirely: a cap of 0 would hold every cycle,
   // so the lower bound is 1; the upper bound keeps it from swallowing a whole large tree.
@@ -720,6 +744,8 @@ function withoutSecrets(backend: BackendConfig): BackendConfig {
     ...backend,
     ...(backend.webdav ? { webdav: { ...backend.webdav, password: "" } } : {}),
     ...(backend.github ? { github: { ...backend.github, token: undefined } } : {}),
+    ...(backend.gitea ? { gitea: { ...backend.gitea, token: undefined } } : {}),
+    ...(backend.s3 ? { s3: { ...backend.s3, secretAccessKey: "" } } : {}),
   };
 }
 
@@ -763,6 +789,10 @@ export async function exportSettingsBackup(
   // between machines and sometimes paste into an issue; an LLM API key must not travel
   // with it. On import the absent field means "keep what this install has".
   delete portable.ai_api_key;
+  // Pause is a state this device is in, not a preference to carry: a backup taken while
+  // paused and restored elsewhere would silently stop that device syncing. It stays a
+  // local, per-install decision.
+  delete portable.sync_paused;
 
   if (!options.includeCredentials) {
     // Missing, not empty: the importer's rule for an absent field is "keep what this
@@ -1510,6 +1540,25 @@ export function updateCreated(
   return updateKey<CreatedRecord[]>(KEYS.BOOKMARK_CREATED, mutate, []);
 }
 
+/** Where this browser's own remove() put a bookmark (Opera's Trash), if we ever saw it. */
+export async function getTrashMark(): Promise<TrashMark | null> {
+  const v = await get<TrashMark | null>(KEYS.BOOKMARK_TRASH, null);
+  return v && typeof v.id === "string" && typeof v.slot === "number" ? v : null;
+}
+export async function setTrashMark(mark: TrashMark): Promise<void> {
+  await set(KEYS.BOOKMARK_TRASH, mark);
+}
+
+/** The peer's date for each bookmark a merge created here. Local-only. */
+export async function getMergeDates(): Promise<MergeDateRecord[]> {
+  return get<MergeDateRecord[]>(KEYS.BOOKMARK_MERGE_DATES, []);
+}
+export function updateMergeDates(
+  mutate: (current: MergeDateRecord[]) => MergeDateRecord[]
+): Promise<MergeDateRecord[]> {
+  return updateKey<MergeDateRecord[]>(KEYS.BOOKMARK_MERGE_DATES, mutate, []);
+}
+
 // What peers' deletions removed here lately, for the mass-delete guard's window (see
 // PeerRemovalRecord). Local-only.
 export async function getPeerRemovals(): Promise<PeerRemovalRecord[]> {
@@ -1657,8 +1706,31 @@ export async function setSingleTabOpenLimit(limited: boolean): Promise<void> {
   await set(KEYS.TABS_SINGLE_OPEN, limited);
 }
 
-/** Forget every recorded rejection, e.g. once we learn WE were the cause. */
-export async function clearRejectedHistoryUrls(): Promise<void> {
+/**
+ * Whether a session restore opens the peer's pinned tabs, straight from the stored settings.
+ * Not through getSettings(), which mints a device id when there is none: a restore has no
+ * business doing that. Absent means off.
+ */
+export async function getRestorePinnedTabs(): Promise<boolean> {
+  const stored = await get<Partial<SyncSettings>>(KEYS.SETTINGS, {});
+  return stored.restore_pinned_tabs === true;
+}
+
+/**
+ * Whether "Send to device" belongs in the right-click menu, read straight from the stored
+ * settings because the worker rebuilds the menu at startup, before anything should mint a
+ * device id. Absent means on, so the menu stays where a build that always showed it put it.
+ */
+export async function getSendContextMenu(): Promise<boolean> {
+  const stored = await get<Partial<SyncSettings>>(KEYS.SETTINGS, {});
+  return sendContextMenuOn(stored);
+}
+
+/** The switch as a settings object holds it: anything but an explicit `false` is on. */
+export const sendContextMenuOn = (s: Partial<SyncSettings> | undefined): boolean =>
+  s?.send_context_menu !== false;
+
+/** Forget every recorded rejection, e.g. once we learn WE were the cause. */export async function clearRejectedHistoryUrls(): Promise<void> {
   await set(KEYS.HIST_REJECTED, {});
 }
 
@@ -1676,6 +1748,85 @@ export async function releaseImportedHistory(urls: string[]): Promise<void> {
     for (const k of Object.keys(map)) if (drop.has(k)) delete map[k];
     return map;
   }, {});
+}
+
+/** Device id → checksum of the last history packet successfully imported here. */
+export async function getAppliedHistory(): Promise<Record<string, string>> {
+  const v = await get<Record<string, string>>(KEYS.HIST_APPLIED, {});
+  return v && typeof v === "object" ? v : {};
+}
+
+/** The visit span a peer's last imported history packet carried, in the peer's own clock. */
+export interface HistoryReach {
+  newest: number;
+  oldest: number;
+}
+
+export async function recordAppliedHistory(
+  deviceId: string,
+  checksum: string,
+  reach?: HistoryReach | null,
+): Promise<void> {
+  if (!deviceId) return;
+  await updateKey<Record<string, string>>(KEYS.HIST_APPLIED, (current) => ({
+    ...(current ?? {}),
+    [deviceId]: checksum,
+  }), {});
+  await updateKey<Record<string, HistoryReach>>(KEYS.HIST_REACH, (current) => {
+    const map = { ...(current ?? {}) };
+    // A packet with no dated entry says nothing about where the next one starts.
+    if (reach) map[deviceId] = reach;
+    else delete map[deviceId];
+    return map;
+  }, {});
+}
+
+/** Device id → the reach of its last imported history packet. */
+export async function getHistoryReach(): Promise<Record<string, HistoryReach>> {
+  const v = await get<Record<string, HistoryReach>>(KEYS.HIST_REACH, {});
+  return v && typeof v === "object" ? v : {};
+}
+
+/** When this device last published its history, epoch ms. Null before the first. */
+export async function getHistoryPublishedAt(): Promise<number | null> {
+  const v = await get<number | null>(KEYS.HIST_PUBLISHED, null);
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+export async function setHistoryPublishedAt(at: number): Promise<void> {
+  await set(KEYS.HIST_PUBLISHED, at);
+}
+
+// ─── Peer files read (#96) ──────────────────────────────────────────────────
+
+/** A peer's sync file as this device last read it, so an unchanged listing can skip it. */
+export interface PeerFileRecord {
+  marker: string;
+  /** An exact marker (content hash) can stand in at once; a WebDAV ETag only after settling. */
+  settled: boolean;
+  /** When this device first saw the marker, epoch ms, taken after that listing returned. */
+  seen_at: number;
+  /** The packet as read. History keeps only its envelope; its payload is fetched on demand. */
+  packet: SyncPacket;
+}
+
+export interface PeerFileMemory {
+  /** Which folder the markers came from. Records from another one are ignored. */
+  scope: string;
+  peers: Record<string, PeerFileRecord>;
+}
+
+export function peerFilesKey(dataType: DataType): string {
+  return `${KEYS.PEER_FILES_PREFIX}${dataType}`;
+}
+
+export async function getPeerFiles(dataType: DataType): Promise<PeerFileMemory | null> {
+  const v = await get<PeerFileMemory | null>(peerFilesKey(dataType), null);
+  return v && typeof v === "object" && typeof v.scope === "string" && v.peers && typeof v.peers === "object" ? v : null;
+}
+
+export async function setPeerFiles(dataType: DataType, memory: PeerFileMemory): Promise<void> {
+  await set(peerFilesKey(dataType), memory);
 }
 
 // ─── Last resolved Drive folder ──────────────────────────────────────────────
@@ -2268,6 +2419,7 @@ export async function resetBookmarkMergeState(options: { keepPlacement?: boolean
     KEYS.BOOKMARK_APPEARED,
     KEYS.BOOKMARK_KEPT_SHELLS,
     KEYS.BOOKMARK_CREATED,
+    KEYS.BOOKMARK_MERGE_DATES,
     KEYS.BOOKMARK_PEER_REMOVED,
     KEYS.GUARD_STATE,
     KEYS.GUARD_SNAPSHOT,
@@ -2355,3 +2507,4 @@ export async function getRateAnswered(): Promise<string | null> {
 export async function setRateAnswered(at: string): Promise<void> {
   await set(KEYS.RATE_ANSWERED, at);
 }
+

@@ -28,6 +28,7 @@
 import { logger } from "@/lib/utils/logger";
 import type { ServerClockState } from "@/lib/types";
 import { getServerClockState, updateServerClockState } from "@/lib/utils/storage";
+import { timedFetch } from "@/lib/utils/retry";
 
 const SECOND = 1000;
 /** A range this narrow answers "whose drag was later" as well as anything can. */
@@ -191,7 +192,10 @@ export async function observedFetch(...args: Parameters<typeof fetch>): Promise<
   // all backend requests pass through, so a caller cannot reintroduce the bug by
   // forgetting a per-request flag.
   const init: RequestInit = { ...(args[1] ?? {}), cache: "no-store" };
-  const res = await fetch(args[0], init);
+  // One timeout at the single point every backend request passes through. The clock
+  // probes call this too: their Date headers still come back unchanged when the server
+  // answers in time, and an unanswered server no longer holds the whole sync.
+  const res = await timedFetch(args[0], init);
   try {
     const header = res.headers.get("date");
     if (header) void noteServerDate(header, sentAt, Date.now());

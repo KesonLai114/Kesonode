@@ -23,14 +23,14 @@ export const AMO_SEARCH_BASE = "https://addons.mozilla.org/firefox/search/?q=";
 /** Toolbar badge color per sync status. The service worker can't read the UI's
  *  CSS custom properties, so the palette is mirrored here as plain values.
  *  `success` is the Kesonode signal blue (kept in sync with the UI accent). */
-/** Toolbar badge TEXT per sync status. A pending conflict needs the user to choose, so
- *  it has to be visible without opening the popup — it used to render as empty text, i.e.
- *  no badge at all, while `BADGE_COLORS.conflict` sat here unused. An empty string means
- *  "no badge", which is right only for the two quiet states. */
+/** Toolbar badge TEXT per sync status. Only states that need the user show a badge:
+ *  a red ! for an error, an orange ? for a conflict. An ordinary sync used to flash an
+ *  amber arrow every minute, in the colours used for errors, so routine work looked like
+ *  a warning. The popup still shows when a sync is running. */
 export const BADGE_TEXT: Record<SyncStatus, string> = {
   idle: "",
   success: "",
-  syncing: "↑",
+  syncing: "",
   error: "!",
   conflict: "?",
 };
@@ -54,6 +54,9 @@ export const BACKEND_LABEL: Record<BackendType, string> = {
   gdrive: "Google Drive",
   webdav: "WebDAV",
   github: "GitHub", // GitHub only — see the provider card note in storage-providers.ts
+  gitea: "Gitea / Forgejo",
+  dropbox: "Dropbox",
+  s3: "S3",
 };
 
 /**

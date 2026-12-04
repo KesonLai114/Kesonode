@@ -3139,5 +3139,258 @@
   },
   "opt_direction_reask": {
     "message": "Choose sync direction again"
+  },
+  "popup_pause": {
+    "message": "Pause automatic sync",
+    "description": "Tooltip and screen-reader name of the popup's pause icon, beside the settings gear (#89). Pausing holds Sync on change and Auto sync; Sync now keeps working."
+  },
+  "popup_resume": {
+    "message": "Resume",
+    "description": "Link beside popup_status_paused, the play icon's name, and the button on Settings' paused row. Turns automatic sync back on and syncs."
+  },
+  "popup_paused_hint": {
+    "message": "Automatic sync is paused. Until you resume it, only Sync now syncs.",
+    "description": "Tooltip on popup_status_paused. Names the Sync now button (popup_sync_now) in the same words."
+  },
+  "popup_status_paused": {
+    "message": "Paused",
+    "description": "The popup's status line while automatic sync is paused and nothing else needs saying. A one- or two-word state, like status_idle."
+  },
+  "provider_gdrive_hint": {
+    "message": "Google account",
+    "description": "One short line under the provider's name on its tile in Settings, Storage. Keep it to about three words: the tile is narrow and the line is cut, not wrapped."
+  },
+  "provider_dropbox_desc": {
+    "message": "Syncs to a folder of its own in your Dropbox. Kesonode can't see anything else there, and the access token is kept on this device only.",
+    "description": "Description of the Dropbox card in Settings and the setup wizard. Kesonode uses an App folder, so it sees only its own folder in the user's Dropbox."
+  },
+  "provider_dropbox_hint": {
+    "message": "Dropbox account",
+    "description": "One short line under the provider's name on its tile in Settings, Storage. Keep it to about three words: the tile is narrow and the line is cut, not wrapped."
+  },
+  "opt_dropbox_unavailable": {
+    "message": "Dropbox sign-in isn't available in this browser. Pick another option.",
+    "description": "Shown on the Dropbox card when the browser has no sign-in window (Firefox for Android, iOS WebKit)."
+  },
+  "onb_sign_in_dropbox": {
+    "message": "Sign in with Dropbox",
+    "description": "Button that opens Dropbox's sign-in window. \"Dropbox\" is a brand name and is never translated."
+  },
+  "opt_dropbox_folder_hint": {
+    "message": "Kesonode's files go to $FOLDER$ in your Dropbox, and it can't open anything outside that folder.",
+    "description": "$FOLDER$ is the App folder path Apps/Kesonode, rendered as code and never translated. Split around the placeholder with tParts.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Apps/Konode"
+      }
+    }
+  },
+  "dropbox_err_perms": {
+    "message": "Kesonode needs permission to reach Dropbox. Allow it when the browser asks, then try again.",
+    "description": "When the browser did not grant Kesonode access to Dropbox's two API hosts, asked for when the user signs in."
+  },
+  "dropbox_err_perms_no_prompt": {
+    "message": "This browser can't show permission prompts, so Kesonode couldn't ask for access to Dropbox. Grant it on Kesonode's permissions screen in your browser's extension settings, then try again.",
+    "description": "On a browser that cannot show permission prompts (Firefox for Android), the Dropbox host permission has to be granted in the browser's extension settings."
+  },
+  "provider_nextcloud_hint": {
+    "message": "Your own server",
+    "description": "One short line under the provider's name on its tile in Settings, Storage. Keep it to about three words: the tile is narrow and the line is cut, not wrapped."
+  },
+  "provider_pcloud_hint": {
+    "message": "EU or US region",
+    "description": "One short line under the provider's name on its tile in Settings, Storage. Keep it to about three words: the tile is narrow and the line is cut, not wrapped."
+  },
+  "provider_koofr_hint": {
+    "message": "Koofr account",
+    "description": "One short line under the provider's name on its tile in Settings, Storage. Keep it to about three words: the tile is narrow and the line is cut, not wrapped."
+  },
+  "provider_fastmail_hint": {
+    "message": "Fastmail account",
+    "description": "One short line under the provider's name on its tile in Settings, Storage. Keep it to about three words: the tile is narrow and the line is cut, not wrapped."
+  },
+  "provider_jianguoyun_hint": {
+    "message": "Nutstore account",
+    "description": "One short line under the provider's name on its tile in Settings, Storage. Keep it to about three words: the tile is narrow and the line is cut, not wrapped."
+  },
+  "provider_github_hint": {
+    "message": "Private repository",
+    "description": "One short line under the provider's name on its tile in Settings, Storage. Keep it to about three words: the tile is narrow and the line is cut, not wrapped."
+  },
+  "provider_gitea_desc": {
+    "message": "Your synced data lives in a private repository on your own Gitea or Forgejo server, which Kesonode reaches with an access token.",
+    "description": "Description of the Gitea / Forgejo storage card. Gitea and Forgejo are product names: never translate them."
+  },
+  "provider_gitea_hint": {
+    "message": "Your own Git server",
+    "description": "The short line under the Gitea / Forgejo card's name on the Settings grid. A few words only."
+  },
+  "provider_gitea_note": {
+    "message": "Create the token on your server under Settings → Applications, with the repository permission set to Read and Write. Then allow Kesonode to reach your server when the browser asks.",
+    "description": "Shown once the Gitea / Forgejo card is selected. 'repository' is the name of the permission in Gitea's and Forgejo's token form; Read and Write is its setting."
+  },
+  "opt_gitea_token_label": {
+    "message": "Access token",
+    "description": "Label (Settings) and placeholder (setup wizard) of the Gitea / Forgejo token field."
+  },
+  "gitea_token_link": {
+    "message": "Create an access token on your server →",
+    "description": "Link to the token page of the user's own Gitea / Forgejo server."
+  },
+  "gitea_err_http": {
+    "message": "Kesonode does not connect to a Gitea or Forgejo server over http://, because your access token would be sent unencrypted with every request. Use an https:// address. http:// works only for a server on this computer (localhost).",
+    "description": "Why a plain http:// Gitea / Forgejo address is refused. Keep http://, https:// and localhost as they are."
+  },
+  "gitea_err_perms": {
+    "message": "Kesonode needs permission to reach your Gitea or Forgejo server. Allow it when the browser asks, then try again.",
+    "description": "The browser's permission to reach the user's Gitea / Forgejo server was declined."
+  },
+  "gitea_err_perms_no_prompt": {
+    "message": "This browser can't show permission prompts, so Kesonode couldn't ask for access to your Gitea or Forgejo server. Grant it on Kesonode's permissions screen in your browser's extension settings, then try again.",
+    "description": "On a browser that cannot show permission prompts (Firefox for Android), the Gitea / Forgejo host permission has to be granted in the browser's extension settings."
+  },
+  "gitea_err_bad_url": {
+    "message": "Enter your server's address, such as git.example.com.",
+    "description": "The Gitea / Forgejo server address field is empty or not an address. git.example.com is an example host: keep it as it is."
+  },
+  "provider_s3_label": {
+    "message": "S3-compatible",
+    "description": "Name of the storage card for Amazon S3 and the services that speak its API. S3 is a product name: keep it, and translate only the word with it."
+  },
+  "provider_s3_desc": {
+    "message": "Your synced data lives in a bucket on Amazon S3 or another S3-compatible service, such as MinIO, RustFS, Cloudflare R2, Backblaze B2 or Wasabi. Kesonode reaches it with an access key.",
+    "description": "Description of the S3-compatible storage card. The service names are product names: never translate them."
+  },
+  "provider_s3_hint": {
+    "message": "MinIO, R2, B2, Wasabi",
+    "description": "The short line under the S3-compatible card's name on the Settings grid: product names, the same in every language."
+  },
+  "provider_s3_note": {
+    "message": "Create the bucket first: Kesonode doesn't create one. Give the access key permission to list, read, write and delete objects in it, and leave Endpoint empty for Amazon S3. Then allow Kesonode to reach your server when the browser asks.",
+    "description": "Shown once the S3-compatible card is selected. Endpoint is the name of the field above it: use your translation of opt_s3_endpoint_label."
+  },
+  "opt_s3_endpoint_label": {
+    "message": "Endpoint",
+    "description": "Label of the S3 server address field. Use the word S3 services use in your language; many keep Endpoint."
+  },
+  "opt_s3_bucket_label": {
+    "message": "Bucket",
+    "description": "Label (Settings) and placeholder (setup wizard) of the S3 bucket name field. Bucket is S3's own term: use the one S3 services use in your language."
+  },
+  "opt_s3_access_key_label": {
+    "message": "Access key ID",
+    "description": "Label (Settings) and placeholder (setup wizard) of the S3 access key ID field. Match the term S3 consoles use in your language."
+  },
+  "opt_s3_secret_label": {
+    "message": "Secret access key",
+    "description": "Label (Settings) and placeholder (setup wizard) of the S3 secret access key field. Match the term S3 consoles use in your language."
+  },
+  "opt_s3_prefix_label": {
+    "message": "Path prefix",
+    "description": "Label of the field naming the folder in the bucket where Kesonode keeps its files. S3 calls such a folder a prefix."
+  },
+  "opt_s3_path_style_label": {
+    "message": "Path-style addressing",
+    "description": "Name of an S3 setting. Use the term S3 documentation in your language uses."
+  },
+  "opt_s3_path_style_desc": {
+    "message": "Reach the bucket at server/bucket instead of bucket.server. Self-hosted servers such as MinIO and RustFS need this on, Amazon S3 needs it off.",
+    "description": "server/bucket and bucket.server are the two shapes of an address: translate the words, keep the slash and the dot."
+  },
+  "s3_err_http": {
+    "message": "Kesonode does not connect to an S3 server over http://, because your synced data and your signed requests would travel unencrypted. Use an https:// address. http:// works only for a server on this computer (localhost).",
+    "description": "Why a plain http:// S3 endpoint is refused. Keep http://, https:// and localhost as they are."
+  },
+  "s3_err_perms": {
+    "message": "Kesonode needs permission to reach your S3 server. Allow it when the browser asks, then try again.",
+    "description": "The browser's permission to reach the user's S3 server was declined."
+  },
+  "s3_err_perms_no_prompt": {
+    "message": "This browser can't show permission prompts, so Kesonode couldn't ask for access to your S3 server. Grant it on Kesonode's permissions screen in your browser's extension settings, then try again.",
+    "description": "On a browser that cannot show permission prompts (Firefox for Android), the S3 server's host permission has to be granted in the browser's extension settings."
+  },
+  "s3_err_bad_settings": {
+    "message": "Fill in the bucket and both keys, and check the endpoint: an address such as s3.example.com, or empty for Amazon S3.",
+    "description": "The S3 settings are incomplete or the endpoint is not an address. s3.example.com is an example host: keep it as it is."
+  },
+  "provider_webdav_hint": {
+    "message": "Any WebDAV server",
+    "description": "One short line under the provider's name on its tile in Settings, Storage. Keep it to about three words: the tile is narrow and the line is cut, not wrapped."
+  },
+  "onb_feature_encryption": {
+    "message": "Optional end-to-end encryption, set up in a later step.",
+    "description": "First of three points on the setup wizard's welcome card. The wizard asks about encryption two steps later."
+  },
+  "opt_drive_unavailable_short": {
+    "message": "Not available in this browser",
+    "description": "The Google Drive tile's short line when this browser has no Google sign-in (Firefox for Android, Orion). The full sentence is opt_drive_unavailable, shown once the tile is picked."
+  },
+  "onb_done_backend": {
+    "message": "Storage connected successfully"
+  },
+  "onb_done_autosync": {
+    "message": "Syncing runs automatically in the background"
+  },
+  "onb_done_adjust": {
+    "message": "You can change the settings at any time"
+  },
+  "webdav_err_http": {
+    "message": "Kesonode does not connect to a WebDAV server over http://, because your username and password would be sent unencrypted with every request. Use an https:// address. http:// works only for a server on this computer (localhost).",
+    "description": "Shown on Save and Test connection in Settings, and under the address in the setup wizard, when the WebDAV address is http:// on any host other than this computer. Keep http://, https:// and localhost exactly as they are."
+  },
+  "opt_unsaved_changes": {
+    "message": "Unsaved changes on this or another tab. Saving applies all of them.",
+    "description": "Shown beside Save in Settings while something is changed but not saved. \"Tab\" means the four sections of the Settings page (Storage, Data types, Device, Advanced), not a browser tab: they share one Save, so an edit left on another section goes out with the next save."
+  },
+  "opt_test_connection": {
+    "message": "Test connection",
+    "description": "The button under the storage fields that checks the address and credentials without saving them. Sentence case, like the Save changes button beside it."
+  },
+  "opt_restore_pinned_label": {
+    "message": "Restore pinned tabs",
+    "description": "Settings, Sessions card: a switch. When on, restoring another device's tabs also opens its pinned tabs, pinned. Off by default."
+  },
+  "opt_restore_pinned_desc": {
+    "message": "Pinned tabs are often a device's own, such as mail or a calendar, so a restore leaves them out. With this on, they open too, and stay pinned.",
+    "description": "Under opt_restore_pinned_label. Pinned tabs are the ones a browser keeps small at the left of the tab strip; use the browser's own word for them."
+  },
+  "opt_paused_label": {
+    "message": "Sync is paused",
+    "description": "Settings, Device, Sync behavior: a row shown only while automatic sync is paused from the popup."
+  },
+  "opt_paused_desc": {
+    "message": "Paused from the popup. Sync on change and Auto sync wait until you resume. Sync now still works.",
+    "description": "Under opt_paused_label. Names opt_sync_on_change_label, opt_auto_sync_label and popup_sync_now in the same words those labels use."
+  },
+  "opt_send_menu_label": {
+    "message": "Send to device in the right-click menu",
+    "description": "Settings, Device, Sync behavior: a switch, on by default. When off, Kesonode's Send to device entry (send_menu_title) is removed from the browser's right-click menu. Use the same wording as send_menu_title for the entry's name."
+  },
+  "opt_send_menu_desc": {
+    "message": "Shows Send to device when you right-click a page or a link. The paper-plane button in the popup works either way.",
+    "description": "Under opt_send_menu_label. The paper-plane button is the Send to device icon in the popup's header (popup_send_label); turning this switch off does not remove it."
+  },
+  "popup_send_done": {
+    "message": "Sent to $DEVICE$. It opens there at its next sync.",
+    "description": "Shown for a few seconds under the popup's status line after a tab was sent (#92). There is no server: the receiving device opens it the next time it syncs, not at once.",
+    "placeholders": {
+      "device": {
+        "content": "$1",
+        "example": "Laptop"
+      }
+    }
+  },
+  "popup_send_later": {
+    "message": "Your storage couldn't be reached, so the tab goes out with the next sync.",
+    "description": "Shown for a few seconds under the popup's status line when the tab could not be uploaded right now (#92). It is kept and goes out with this device's next sync, so this is not a failure."
+  },
+  "send_menu_title": {
+    "message": "Send to device",
+    "description": "Right-click menu entry on a page, a link and (in Firefox) a tab, with one sub-item per device (#92)."
+  },
+  "popup_send_label": {
+    "message": "Send this tab",
+    "description": "Heading of the popup's Send to device menu, opened from the paper-plane icon beside the pause and settings icons (#92). The page's title is shown under it, then one item per device. Sentence case."
   }
 }

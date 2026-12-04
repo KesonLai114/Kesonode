@@ -154,7 +154,7 @@ describe("Drive paginated peer and snapshot listings", () => {
         expect(init?.cache).toBe("no-store");
         expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer t");
         if (u.searchParams.has("q")) {
-          expect(u.searchParams.get("fields")).toBe("nextPageToken,files(id,name,modifiedTime)");
+          expect(u.searchParams.get("fields")).toBe("nextPageToken,files(id,name,modifiedTime,md5Checksum)");
           expect(u.searchParams.get("orderBy")).toBe("modifiedTime desc");
           listURLs.push(u);
           if (!u.searchParams.has("pageToken")) return jsonResponse({ files: first, nextPageToken: pageToken });

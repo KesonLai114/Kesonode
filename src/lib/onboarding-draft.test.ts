@@ -18,6 +18,15 @@ const DRAFT: Omit<OnboardingDraft, "savedAt"> = {
   githubToken: "github_pat_example",
   githubRepo: "me/konode-sync",
   githubBranch: "main",
+  giteaUrl: "",
+  giteaToken: "",
+  giteaRepo: "",
+  giteaBranch: "main",
+  s3Endpoint: "",
+  s3Region: "",
+  s3Bucket: "",
+  s3AccessKeyId: "",
+  s3SecretAccessKey: "",
   webdavUrl: "",
   webdavUser: "",
   webdavPass: "",
@@ -64,7 +73,9 @@ describe("the setup wizard's draft", () => {
   });
 
   it("is dropped when it names a storage card this build does not have", async () => {
-    await chrome.storage.local.set({ [KEYS.ONBOARDING_DRAFT]: { ...DRAFT, savedAt: NOW, provider: "gitea" } });
+    // A card id from a fork, or one a later build dropped: `gitea` used to be exactly this
+    // to Kesonode, and is a real card now, so the unknown id has to be one no build has.
+    await chrome.storage.local.set({ [KEYS.ONBOARDING_DRAFT]: { ...DRAFT, savedAt: NOW, provider: "not-a-card" } });
 
     expect(await loadDraft(NOW)).toBeNull();
   });

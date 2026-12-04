@@ -20,14 +20,14 @@
 > **本分支没有上架任何扩展商店，也没有自己的服务器、账号体系或问题追踪器；如有疑问请联系维护者。**
 
 <p align="center">
-  <img src="docs/hero.png" alt="Kesonode 中文主视觉示意图：书签、打开的标签页、历史记录、扩展列表四类同步，写入 Google Drive、GitHub 或 WebDAV，可选端到端加密" width="100%">
+  <img src="docs/hero.png" alt="Kesonode 中文主视觉示意图：书签、打开的标签页、历史记录、扩展列表四类同步，写入你自己的云存储，可选端到端加密" width="100%">
 </p>
 
 ---
 
 Kesonode 让**书签、打开的标签页、历史记录、已安装扩展列表**在你的浏览器之间保持同步，
-但不经过任何公司的服务器，而是直接写进**你自己已有的存储**：Google Drive、一个 GitHub
-仓库，或任意 WebDAV 服务。
+但不经过任何公司的服务器，而是直接写进**你自己已有的存储**：Google Drive、Dropbox、
+一个 GitHub 仓库、自己的 Gitea / Forgejo 实例、任意 S3 兼容桶，或任意 WebDAV 服务。
 
 没有 Kesonode 账号要注册，也没有 Kesonode 服务器要信任。数据从浏览器直达你选的位置，
 凭据只留在本机。需要的话可以打开端到端加密，让存储服务商也读不到内容。
@@ -37,7 +37,7 @@ Kesonode 让**书签、打开的标签页、历史记录、已安装扩展列表
 | 项目 | 本分支的实际情况 |
 |------|------------------|
 | **分发方式** | 只通过本仓库的 [Release](https://github.com/KesonLai114/Kesonode/releases) 和源码里的 [`插件版本/`](插件版本/) 目录提供本地安装包；**没有商店版本**，浏览器里需要「加载已解压的扩展程序」 |
-| **构建变体** | 发布的包是不含内置 Google OAuth 密钥的 `source` 构建：GitHub、WebDAV 开箱即用；要用 Google Drive 需自己创建 OAuth 客户端（`drive.file` 权限） |
+| **构建变体** | 发布的包是不含内置 Google / Dropbox OAuth 密钥的 `source` 构建：GitHub、Gitea、S3、WebDAV 开箱即用；要用 Google Drive 或 Dropbox 需自己创建 OAuth 客户端（Drive 用 `drive.file` 权限，Dropbox 用 App folder 权限） |
 | **三种兼容模式** | 上游兼容 / 自有文件名 / 完全独立，决定数据写到哪个文件夹、用哪种文件名前缀；默认模式沿用上游，保证旧数据可读 |
 | **设置导入 / 导出** | 「设置 → 工具与诊断 → 导入/导出」可把后端账号、加密口令、Drive 授权导出成 JSON 并在新安装里恢复；导入时会选择「作为新设备导入」（推荐，重新生成设备 ID 与默认设备名）或「恢复本机身份」（同一台设备重装时用）。备份格式带版本号与迁移链 |
 | **冲突与设备信息** | 手动解决冲突前可看到双方差异；设备列表显示最近上传时间、浏览器引擎与不活跃标记；被阻止的批量删除会列出具体书签 |
@@ -77,7 +77,10 @@ Kesonode 让**书签、打开的标签页、历史记录、已安装扩展列表
 | 后端 | 认证方式 | 说明 |
 |------|----------|------|
 | **Google Drive** | 一次性登录 | 权限限定 `drive.file`，只碰自己创建的文件；本地包需自建 OAuth 客户端 |
+| **Dropbox** | 一次性登录 | App folder 应用：文件只写进 `Apps/Kesonode`，应用令牌看不到这个文件夹以外的任何内容；本地包需自建 App folder 应用 |
 | **GitHub** | 细粒度个人访问令牌 | 指向你自己的单个仓库，建议使用私有仓库 |
+| **Gitea / Forgejo** | 访问令牌 + 实例地址 | 自己的 Git 服务，接口与 GitHub 同形但配置独立：在 Gitea 卡片上填的令牌不会被发往 GitHub |
+| **S3 / S3 兼容** | Access key + Secret key | Amazon S3、MinIO、RustFS、Cloudflare R2、Backblaze B2、Wasabi 等；自建服务默认使用 path-style（`服务器/桶`）寻址，区域留空则跟随 endpoint |
 | **WebDAV** | 用户名 + 密码 | 内置 Nextcloud / ownCloud / pCloud / Koofr / Fastmail / 坚果云预设，坚果云在国内可用；「WebDAV（其他）」支持群晖、kDrive 及任何标准服务 |
 
 所有后端都只是普通文件存储，没有推送通知能力，所以设备之间靠定时拉取发现彼此的变化。
@@ -88,9 +91,9 @@ Kesonode 让**书签、打开的标签页、历史记录、已安装扩展列表
   例外只有一个：下面这条**默认关闭**的 AI 助手功能，数据发往你自己填写的服务商。
 - **可选端到端加密**：AES-256-GCM + PBKDF2-SHA256（60 万轮），安装向导里显式选择，默认关闭。
   加密文件放在别人能读到的存储上，口令可被离线猜测，因此要求至少 12 个字符，建议使用生成的密钥。
-- **凭据只留在本机**：访问令牌、GitHub Token、WebDAV 密码与加密口令只存在浏览器的
-  `storage.local` 里，从不上传。该存储不加密落盘，建议使用细粒度 GitHub Token 和
-  WebDAV 应用专用密码。
+- **凭据只留在本机**：访问令牌、GitHub / Gitea Token、S3 密钥对、WebDAV 密码与加密口令
+  只存在浏览器的 `storage.local` 里，从不上传。该存储不加密落盘，建议使用细粒度 GitHub
+  Token、只给一个桶的最小权限 S3 密钥，以及 WebDAV 应用专用密码。
 - **按需申请权限**：`history`、`tabs`、`management` 只在你打开对应数据类型时申请。
 - **完整性校验**：每个同步包带 SHA-256 校验和，下载后先验再导入。
 - **可选 AI 助手（默认关闭）**：在「设置 → AI 助手」填入你自己的 API 地址、密钥与模型后，
@@ -111,7 +114,7 @@ Kesonode 让**书签、打开的标签页、历史记录、已安装扩展列表
 「设置 → 云端与加密 → 兼容性」决定这台设备把数据写到哪里。**同一个同步组里的所有设备必须选同一个模式**，
 文件夹就是设备互相找到对方的地方。
 
-| 模式 | 文件夹（WebDAV/GitHub · Google Drive） | 文件 |
+| 模式 | 文件夹（WebDAV/GitHub/Gitea/S3 前缀 · Google Drive/Dropbox） | 文件 |
 |------|----------------------------------------|------|
 | **上游兼容**（默认） | `konode` · `Konode` | 读写 `konode_*` |
 | **自有文件名** | `konode` · `Konode` | 写 `kesonode_*`，两种前缀都读 |
@@ -202,8 +205,9 @@ npm run package:source:pinned  # → web-ext-artifacts/source/ 下两个带固�
 - **Chromium**：打开 `chrome://extensions` → 开启开发者模式 → 「加载已解压的扩展程序」→ 选 `dist/`。
   每次重新构建后要点扩展卡片上的 ↻ 刷新（MV3 不会自动替换运行中的 service worker）。
 - **Firefox**：打开 `about:debugging` → 「此 Firefox」→ 「临时载入附加组件」→ 选 `dist-firefox/manifest.json`。
-- 自己构建 Google Drive 后端需要自己的 Google OAuth 客户端（`drive.file` 权限）；
-  GitHub 与 WebDAV 只需填自己的凭据。
+- 自己构建时，Google Drive 与 Dropbox 后端各需要一个自己的 OAuth 客户端（Drive 用
+  `drive.file` 权限，Dropbox 用 App folder 权限，构建时通过
+  `VITE_GOOGLE_CLIENT_SECRET` / `VITE_DROPBOX_APP_KEY` 注入）；GitHub、Gitea、S3 与 WebDAV 只需填自己的凭据。
 
 ### 发布新版本（维护者）
 
@@ -247,10 +251,11 @@ Release 已存在就不动它的附件，所以重跑安全。正文会从 `CHAN
 
 ## 已实现与后续计划
 
-- **已实现**：四类数据同步 · 三种后端与 WebDAV 预设（含坚果云）· 多设备合并 · 逐项冲突处理 ·
-  可选 E2EE · Drive OAuth PKCE 刷新 · 跨浏览器扩展匹配 · 书签排除同步 · 会话标签组 ·
-  三种兼容模式 · 设置导入/导出 · 冲突差异展示 · 设备活跃状态 · 还原点与删除保护 · 多语言界面。
-- **后续**：阅读清单 · 更多后端（Dropbox、S3 兼容、OneDrive）· 更快的历史同步 · 更多语言 · RTL 排版 · 超大书签树的增量 diff。
+- **已实现**：四类数据同步 · 六种后端（Drive / Dropbox / GitHub / Gitea / S3 / WebDAV）与 WebDAV
+  预设（含坚果云）· 多设备合并 · 逐项冲突处理 · 可选 E2EE · Drive 与 Dropbox 的 OAuth PKCE 刷新 ·
+  跨浏览器扩展匹配 · 书签排除同步 · 会话标签组 · 三种兼容模式 · 设置导入/导出 · 冲突差异展示 ·
+  设备活跃状态 · 还原点与删除保护 · 「发送到设备」 · 暂停同步 · 多语言界面。
+- **后续**：阅读清单 · 更多后端（OneDrive）· 更快的历史同步 · 更多语言 · RTL 排版 · 超大书签树的增量 diff。
 
 完整规划见 [ROADMAP.md](ROADMAP.md)。
 

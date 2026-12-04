@@ -47,3 +47,17 @@ describe("exportExtensions: a revoked `management` permission is not a sync fail
     expect((await exportExtensions()).map((e) => e.id)).toEqual(["keep-me"]);
   });
 });
+
+describe("GeckoView browser components are not user extensions", () => {
+  it("leaves @mozac.org components off the published list", async () => {
+    const ext = (id: string) => ({
+      id, name: id, version: "1", enabled: true, type: "extension", installType: "normal",
+    }) as chrome.management.ExtensionInfo;
+    (globalThis as any).chrome.management = {
+      getAll: () => Promise.resolve([ext("component@mozac.org"), ext("a-real-extension@example.com")]),
+    };
+    const out = await exportExtensions();
+    expect(out.map((e) => e.id)).not.toContain("component@mozac.org");
+    expect(out.map((e) => e.id)).toContain("a-real-extension@example.com");
+  });
+});

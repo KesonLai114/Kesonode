@@ -49,6 +49,10 @@ export async function exportExtensions(): Promise<SyncExtension[]> {
       if (ext.id === selfId) return false;             // don't sync ourselves
       if (ext.type === "theme") return false;          // themes aren't installable "extensions"
       if (ext.installType === "admin") return false;   // policy force-installs the user can't manage
+      // Mozilla Android Components ship as add-ons with ids under @mozac.org on Iceraven
+      // and GeckoView browsers, with installType "normal". They are parts of the browser,
+      // not something the user installed, and used to reach every peer as "missing".
+      if (ext.id.endsWith("@mozac.org")) return false;
       // NOTE: previously "other" was also dropped as "built-in", but that also
       // silently excluded sideloaded/externally-installed extensions. Chrome
       // reports genuine dev/sideload installs as "development"/"sideload", so

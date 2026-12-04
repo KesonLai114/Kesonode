@@ -1,15 +1,17 @@
 // Shared storage-provider (card) model for the storage picker — consumed by BOTH
 // the options page and the onboarding wizard so the two never drift. A "provider"
-// is a card in the picker; several providers map to the same underlying WebDAV
-// backend (the sync engine only knows gdrive/webdav/github). Selecting a card sets
-// `active_backend` and, for WebDAV presets, the server URL — nothing about the sync
-// format changes, so switching a card is not a breaking change.
+// is a card in the picker; most map to one of the backends the sync engine knows
+// (gdrive / dropbox / webdav / github / gitea / s3), and several WebDAV cards share
+// that one backend. Selecting a card sets `active_backend` and, for WebDAV presets,
+// the server URL — nothing about the sync format changes, so switching a card is not
+// a breaking change.
 
 import type { BackendType } from "@/lib/types";
 import { t } from "@/lib/utils/i18n";
 
 export type ProviderId =
-  | "gdrive" | "koofr" | "pcloud" | "nextcloud" | "fastmail" | "jianguoyun" | "webdav" | "github";
+  | "gdrive" | "dropbox" | "koofr" | "pcloud" | "nextcloud" | "fastmail" | "jianguoyun"
+  | "webdav" | "github" | "gitea" | "s3";
 
 export interface ProviderDef {
   id: ProviderId;
@@ -19,12 +21,18 @@ export interface ProviderDef {
   labelKey?: string;
   /** Message key, not text — resolve with `t()` at the render site. */
   descKey: string;
+  /** Message key, not text. The short line the tile leads with: what the user signs into
+   *  or points the card at ("Google account", "Your own server"). It is what a choice
+   *  between providers is actually a choice between, so every card has one. */
+  hintKey: string;
   fixedUrl?: string;                                        // koofr, fastmail, jianguoyun
   regions?: { id: string; label: string; url: string }[];  // pcloud (EU/US)
-  needsHost?: boolean;                                      // nextcloud/ownCloud
+  needsHost?: boolean;                                      // nextcloud/ownCloud/gitea/s3
   custom?: boolean;                                         // generic WebDAV (Synology, kDrive, …)
   /** Message key, not text. Extra hint shown once the card is selected. */
   noteKey?: string;
+  /** The card's setup is a browser sign-in rather than fields to type (Dropbox). */
+  signIn?: boolean;
 }
 
 // Endpoints verified against each provider's own docs (2026-07): Koofr, pCloud EU/US,
@@ -38,15 +46,26 @@ export const PROVIDERS: ProviderDef[] = [
   {
     id: "gdrive", backend: "gdrive", label: "Google Drive",
     descKey: "provider_gdrive_desc",
+    hintKey: "provider_gdrive_hint",
+  },
+  {
+    // Dropbox joins Drive as a sign-in provider: no host, no token to paste, and the
+    // backend is confined to the app's own folder. It sits second because it answers the
+    // same question Drive does ("which account?") for the audience Drive doesn't reach.
+    id: "dropbox", backend: "dropbox", label: "Dropbox", signIn: true,
+    descKey: "provider_dropbox_desc",
+    hintKey: "provider_dropbox_hint",
   },
   {
     id: "nextcloud", backend: "webdav", label: "Nextcloud / ownCloud", needsHost: true,
     descKey: "provider_nextcloud_desc",
+    hintKey: "provider_nextcloud_hint",
     noteKey: "provider_nextcloud_note",
   },
   {
     id: "pcloud", backend: "webdav", label: "pCloud",
     descKey: "provider_pcloud_desc",
+    hintKey: "provider_pcloud_hint",
     regions: [
       { id: "eu", label: "EU", url: "https://ewebdav.pcloud.com" },
       { id: "us", label: "US", url: "https://webdav.pcloud.com" },
@@ -56,11 +75,13 @@ export const PROVIDERS: ProviderDef[] = [
   {
     id: "koofr", backend: "webdav", label: "Koofr", fixedUrl: "https://app.koofr.net/dav/Koofr",
     descKey: "provider_koofr_desc",
+    hintKey: "provider_koofr_hint",
     noteKey: "provider_koofr_note",
   },
   {
     id: "fastmail", backend: "webdav", label: "Fastmail", fixedUrl: "https://myfiles.fastmail.com",
     descKey: "provider_fastmail_desc",
+    hintKey: "provider_fastmail_hint",
     noteKey: "provider_fastmail_note",
   },
   {
@@ -77,6 +98,7 @@ export const PROVIDERS: ProviderDef[] = [
     id: "jianguoyun", backend: "webdav", label: "Nutstore / 坚果云",
     fixedUrl: "https://dav.jianguoyun.com/dav/",
     descKey: "provider_jianguoyun_desc",
+    hintKey: "provider_jianguoyun_hint",
     noteKey: "provider_jianguoyun_note",
   },
   {
@@ -84,15 +106,33 @@ export const PROVIDERS: ProviderDef[] = [
     // no base-URL field, so this card must not name a host it can't reach: a user who
     // believed the old "GitHub / Gitea / GitLab" label pasted a self-hosted instance's
     // token and sent it straight to GitHub, then got a misleading "invalid token".
-    // Gitea would need an API base URL (its contents API is GitHub-shaped); GitLab's
-    // API differs entirely and needs its own backend. Until either ships, don't
-    // advertise them.
+    // Gitea has its own card below, backed by its own config block, so a token can no
+    // longer cross over. GitLab's API differs from both and has no backend yet.
     id: "github", backend: "github", label: "GitHub",
     descKey: "provider_github_desc",
+    hintKey: "provider_github_hint",
+  },
+  {
+    // Gitea / Forgejo: the GitHub-shaped API served by the user's own instance. Own card
+    // and own `gitea` config block, so the token typed here can only ever go to the
+    // address typed here.
+    id: "gitea", backend: "gitea", label: "Gitea / Forgejo", needsHost: true,
+    descKey: "provider_gitea_desc",
+    hintKey: "provider_gitea_hint",
+    noteKey: "provider_gitea_note",
+  },
+  {
+    // Any S3-compatible service: Amazon S3 itself, MinIO, RustFS, R2, B2, Wasabi. The
+    // card asks for a host because everything but Amazon is somebody's endpoint.
+    id: "s3", backend: "s3", label: "S3", labelKey: "provider_s3_label", needsHost: true,
+    descKey: "provider_s3_desc",
+    hintKey: "provider_s3_hint",
+    noteKey: "provider_s3_note",
   },
   {
     id: "webdav", backend: "webdav", label: "WebDAV (other)", labelKey: "provider_webdav_other", custom: true,
     descKey: "provider_webdav_desc",
+    hintKey: "provider_webdav_hint",
   },
 ];
 
@@ -202,6 +242,9 @@ export function providerFromConfig(
 ): ProviderId | null {
   if (backend === "gdrive") return "gdrive";
   if (backend === "github") return "github";
+  if (backend === "gitea") return "gitea";
+  if (backend === "dropbox") return "dropbox";
+  if (backend === "s3") return "s3";
   if (backend === "webdav") {
     const url = webdavUrl ?? "";
     if (!url) return "webdav";

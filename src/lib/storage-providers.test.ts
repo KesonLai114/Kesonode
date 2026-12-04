@@ -184,10 +184,19 @@ describe("provider cards only name hosts the backend can actually reach", () => 
     expect(`${github.label} ${en(github.descKey)}`).not.toMatch(/gitea|gitlab/i);
   });
 
-  it("names no Git host other than GitHub anywhere in the card copy", () => {
+  it("names a forge only on the card that has a backend behind it", () => {
+    // The rule outlived the reason it was written: a card may name a Git host only when
+    // choosing that card actually reaches that host. GitHub is hardcoded to api.github.com
+    // and Gitea has its own backend with its own config block, so gitea is the one card
+    // allowed to say "Gitea or Forgejo" — and it must, or nobody finds it.
     for (const p of PROVIDERS) {
-      expect(`${p.label} ${en(p.descKey)} ${p.noteKey ? en(p.noteKey) : ""}`)
-        .not.toMatch(/gitea|gitlab|bitbucket|codeberg|forgejo/i);
+      const copy = `${p.label} ${en(p.descKey)} ${p.noteKey ? en(p.noteKey) : ""}`;
+      if (p.id === "gitea") {
+        expect(p.backend).toBe("gitea");
+        expect(copy).toMatch(/gitea/i);
+        continue;
+      }
+      expect(copy).not.toMatch(/gitea|gitlab|bitbucket|codeberg|forgejo/i);
     }
   });
 });

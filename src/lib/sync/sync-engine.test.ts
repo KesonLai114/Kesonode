@@ -1614,9 +1614,11 @@ describe("BADGE_TEXT — every status the user must act on is visible on the too
     expect(BADGE_TEXT.conflict).not.toBe(BADGE_TEXT.error);
   });
 
-  it("keeps the two quiet states quiet", () => {
+  it("keeps routine syncing off the toolbar", () => {
     expect(BADGE_TEXT.idle).toBe("");
     expect(BADGE_TEXT.success).toBe("");
+    // A sync is not a warning: the amber arrow used to blink every minute.
+    expect(BADGE_TEXT.syncing).toBe("");
   });
 
   it("covers every status, and every colour has matching text", () => {
@@ -2310,6 +2312,127 @@ describe("SyncEngine.syncType — the payload is rebuilt only where the merge ca
 
     const sent = JSON.parse(backend.uploads[backend.uploads.length - 1].payload) as Array<{ id: string }>;
     expect(sent.map((e) => e.id)).toEqual(["local-ext"]);
+  });
+});
+
+describe("SyncEngine: history is published at most every 15 minutes on a scheduled sync (#96)", () => {
+  // A device in use rewrote its whole history file every minute, and every peer downloaded
+  // all of it again: about 15 MB a sync on every device in the field report.
+
+  const visit = (url: string) => chrome.history.addUrl({ url });
+  const historyUploads = (b: FakeBackend) => b.uploads.filter((u) => u.data_type === "history");
+  const published = (p: SyncPacket) => (JSON.parse(p.payload) as Array<{ url: string }>).map((i) => i.url);
+  const nextSync = (engine: SyncEngine, userAsked = false) => {
+    const e = engine as unknown as { historyIndexThisSync: unknown; userAskedThisSync: boolean };
+    e.historyIndexThisSync = null;
+    e.userAskedThisSync = userAsked;
+  };
+  /** Exports of this device's own history (the 5,000-row read). */
+  function exportReads(): { n: number } {
+    const c = { n: 0 };
+    const h = chrome.history as unknown as { search: (q: { maxResults?: number }) => Promise<unknown> };
+    const real = h.search.bind(h);
+    h.search = async (q) => { if (q.maxResults === 5000) c.n++; return real(q); };
+    return c;
+  }
+  const ageLastPublish = async (ms: number) => {
+    const at = (await chrome.storage.local.get(KEYS.HIST_PUBLISHED))[KEYS.HIST_PUBLISHED] as number;
+    await chrome.storage.local.set({ [KEYS.HIST_PUBLISHED]: at - ms });
+  };
+
+  async function setup(withPeer: boolean) {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.spyOn(console, "debug").mockImplementation(() => {});
+    const engine = new SyncEngine({ ...DEFAULT_SETTINGS, device_id: "me" }, () => {});
+    const backend = new FakeBackend();
+    if (withPeer) {
+      const packet = await priv(engine).buildPacket("history", [
+        { url: "https://peer.example/", title: "", lastVisitTime: Date.now() - 60_000, visitCount: 1 },
+      ]);
+      packet.device_id = "peer1";
+      backend.files.set("history_peer1", packet);
+    }
+    await visit("https://first.example/");
+    await priv(engine).syncType("history", backend, DEFAULT_STATE);
+    expect(historyUploads(backend)).toHaveLength(1);
+    return { engine, backend };
+  }
+
+  for (const withPeer of [false, true]) {
+    const where = withPeer ? "with a peer" : "alone";
+    it(`holds a new visit until the 15 minutes are up, without reading its own history (${where})`, async () => {
+      const { engine, backend } = await setup(withPeer);
+      await visit("https://second.example/");
+      const reads = exportReads();
+
+      nextSync(engine);
+      await priv(engine).syncType("history", backend, DEFAULT_STATE);
+      expect(historyUploads(backend)).toHaveLength(1);
+      expect(reads.n).toBe(0);
+
+      await ageLastPublish(15 * 60 * 1000);
+      nextSync(engine);
+      await priv(engine).syncType("history", backend, DEFAULT_STATE);
+      expect(historyUploads(backend)).toHaveLength(2);
+      expect(published(historyUploads(backend)[1])).toContain("https://second.example/");
+      expect(reads.n).toBe(1); // once, not before and after the fold
+    });
+
+    it(`publishes at once when someone asked for the sync (${where})`, async () => {
+      const { engine, backend } = await setup(withPeer);
+      await visit("https://asked.example/");
+
+      nextSync(engine, true);
+      await priv(engine).syncType("history", backend, DEFAULT_STATE);
+
+      expect(historyUploads(backend)).toHaveLength(2);
+      expect(published(historyUploads(backend)[1])).toContain("https://asked.example/");
+    });
+  }
+
+  it("still imports a peer's new visits while its own publish is held", async () => {
+    const { engine, backend } = await setup(true);
+    const packet = await priv(engine).buildPacket("history", [
+      { url: "https://peer.example/", title: "", lastVisitTime: Date.now() - 60_000, visitCount: 1 },
+      { url: "https://peer-later.example/", title: "", lastVisitTime: Date.now(), visitCount: 1 },
+    ]);
+    packet.device_id = "peer1";
+    backend.files.set("history_peer1", packet);
+
+    nextSync(engine);
+    await priv(engine).syncType("history", backend, DEFAULT_STATE);
+
+    expect(historyUploads(backend)).toHaveLength(1);
+    const local = await chrome.history.search({ text: "", startTime: 0, maxResults: 1000 });
+    expect(local.some((h) => h.url === "https://peer-later.example/")).toBe(true);
+  });
+
+  it("publishes at once when the file out there is in the other encryption form", async () => {
+    const { engine, backend } = await setup(false);
+    const tags = (await chrome.storage.local.get(KEYS.UPLOAD_CHECKSUMS))[KEYS.UPLOAD_CHECKSUMS] as Record<string, string>;
+    // Kesonode's tag also carries the device label after the form, so flip the form token
+    // rather than assuming a colon follows it.
+    const otherForm = tags.history.includes("|enc")
+      ? tags.history.replace("|enc", "|plain")
+      : tags.history.replace("|plain", "|enc");
+    await chrome.storage.local.set({ [KEYS.UPLOAD_CHECKSUMS]: { ...tags, history: otherForm } });
+    await visit("https://second.example/");
+
+    nextSync(engine);
+    await priv(engine).syncType("history", backend, DEFAULT_STATE);
+
+    expect(historyUploads(backend)).toHaveLength(2);
+  });
+
+  it("publishes at once when its own file has gone from the folder", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { engine, backend } = await setup(false);
+    (engine as unknown as { ownFilesMissing: Set<DataType> }).ownFilesMissing.add("history");
+
+    nextSync(engine);
+    await priv(engine).syncType("history", backend, DEFAULT_STATE);
+
+    expect(historyUploads(backend)).toHaveLength(2);
   });
 });
 

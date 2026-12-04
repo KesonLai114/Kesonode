@@ -2895,5 +2895,200 @@
   },
   "opt_direction_reask": {
     "message": "Elegir de nuevo la dirección"
+  },
+  "popup_pause": {
+    "message": "Pausar la sincronización automática"
+  },
+  "popup_resume": {
+    "message": "Reanudar"
+  },
+  "popup_paused_hint": {
+    "message": "La sincronización automática está en pausa. Hasta que la reanudes, solo sincroniza «Sincronizar ahora»."
+  },
+  "popup_status_paused": {
+    "message": "En pausa"
+  },
+  "provider_gdrive_hint": {
+    "message": "Cuenta de Google"
+  },
+  "provider_dropbox_desc": {
+    "message": "Se sincroniza con una carpeta propia en tu Dropbox. Kesonode no puede ver nada más allí, y el token de acceso se guarda únicamente en este dispositivo."
+  },
+  "provider_dropbox_hint": {
+    "message": "Cuenta de Dropbox"
+  },
+  "opt_dropbox_unavailable": {
+    "message": "El inicio de sesión con Dropbox no está disponible en este navegador. Elige otra opción."
+  },
+  "onb_sign_in_dropbox": {
+    "message": "Iniciar sesión con Dropbox"
+  },
+  "opt_dropbox_folder_hint": {
+    "message": "Kesonode guarda sus archivos en $FOLDER$ en tu Dropbox y no puede abrir nada fuera de esa carpeta.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Apps/Konode"
+      }
+    }
+  },
+  "dropbox_err_perms": {
+    "message": "Kesonode necesita permiso para acceder a Dropbox. Concédelo cuando el navegador lo pregunte y luego reintenta."
+  },
+  "dropbox_err_perms_no_prompt": {
+    "message": "Este navegador no puede mostrar mensajes de solicitud de permisos, por lo que Kesonode no pudo solicitar acceso a Dropbox. Concédelo en la pantalla de permisos de Kesonode, que se encuentra en la configuración de extensiones de tu navegador, y luego reintenta."
+  },
+  "provider_nextcloud_hint": {
+    "message": "Tu propio servidor"
+  },
+  "provider_pcloud_hint": {
+    "message": "Región UE o EE. UU."
+  },
+  "provider_koofr_hint": {
+    "message": "Cuenta de Koofr"
+  },
+  "provider_fastmail_hint": {
+    "message": "Cuenta de Fastmail"
+  },
+  "provider_jianguoyun_hint": {
+    "message": "Cuenta de Nutstore"
+  },
+  "provider_github_hint": {
+    "message": "Repositorio privado"
+  },
+  "provider_gitea_desc": {
+    "message": "Tus datos sincronizados se almacenan en un repositorio privado de tu propio servidor Gitea o Forgejo, al que Kesonode accede mediante un token de acceso."
+  },
+  "provider_gitea_hint": {
+    "message": "Tu propio servidor Git"
+  },
+  "provider_gitea_note": {
+    "message": "Crea el token en tu servidor en Configuración → Aplicaciones, con el permiso repository en Lectura y escritura. Después, permite que Kesonode acceda a tu servidor cuando el navegador lo pregunte."
+  },
+  "opt_gitea_token_label": {
+    "message": "Token de acceso"
+  },
+  "gitea_token_link": {
+    "message": "Crear un token de acceso en tu servidor →"
+  },
+  "gitea_err_http": {
+    "message": "Kesonode no se conecta a un servidor Gitea o Forgejo por http://, porque tu token de acceso se enviaría sin cifrar en cada solicitud. Usa una dirección https://. http:// solo funciona con un servidor en este equipo (localhost)."
+  },
+  "gitea_err_perms": {
+    "message": "Kesonode necesita permiso para acceder a tu servidor Gitea o Forgejo. Concédelo cuando el navegador lo pregunte y luego reintenta."
+  },
+  "gitea_err_perms_no_prompt": {
+    "message": "Este navegador no puede mostrar mensajes de solicitud de permisos, por lo que Kesonode no pudo solicitar acceso a tu servidor Gitea o Forgejo. Concédelo en la pantalla de permisos de Kesonode, que se encuentra en la configuración de extensiones de tu navegador, y luego reintenta."
+  },
+  "gitea_err_bad_url": {
+    "message": "Ingresa la dirección de tu servidor, por ejemplo git.example.com."
+  },
+  "provider_s3_label": {
+    "message": "Compatible con S3"
+  },
+  "provider_s3_desc": {
+    "message": "Tus datos sincronizados se almacenan en un bucket de Amazon S3 o de otro servicio compatible con S3, como MinIO, RustFS, Cloudflare R2, Backblaze B2 o Wasabi. Kesonode accede a él con una clave de acceso."
+  },
+  "provider_s3_hint": {
+    "message": "MinIO, R2, B2, Wasabi"
+  },
+  "provider_s3_note": {
+    "message": "Crea primero el bucket: Kesonode no lo crea. Da a la clave de acceso permiso para listar, leer, escribir y eliminar objetos en él, y deja Punto de enlace vacío para Amazon S3. Después, permite que Kesonode acceda a tu servidor cuando el navegador lo pregunte."
+  },
+  "opt_s3_endpoint_label": {
+    "message": "Punto de enlace"
+  },
+  "opt_s3_bucket_label": {
+    "message": "Bucket"
+  },
+  "opt_s3_access_key_label": {
+    "message": "ID de clave de acceso"
+  },
+  "opt_s3_secret_label": {
+    "message": "Clave de acceso secreta"
+  },
+  "opt_s3_prefix_label": {
+    "message": "Prefijo de ruta"
+  },
+  "opt_s3_path_style_label": {
+    "message": "Direccionamiento de estilo de ruta"
+  },
+  "opt_s3_path_style_desc": {
+    "message": "Accede al bucket en servidor/bucket en lugar de bucket.servidor. Los servidores autoalojados como MinIO y RustFS lo necesitan activado; Amazon S3, desactivado."
+  },
+  "s3_err_http": {
+    "message": "Kesonode no se conecta a un servidor S3 por http://, porque tus datos sincronizados y tus solicitudes firmadas viajarían sin cifrar. Usa una dirección https://. http:// solo funciona con un servidor en este equipo (localhost)."
+  },
+  "s3_err_perms": {
+    "message": "Kesonode necesita permiso para acceder a tu servidor S3. Concédelo cuando el navegador lo pregunte y luego reintenta."
+  },
+  "s3_err_perms_no_prompt": {
+    "message": "Este navegador no puede mostrar mensajes de solicitud de permisos, por lo que Kesonode no pudo solicitar acceso a tu servidor S3. Concédelo en la pantalla de permisos de Kesonode, que se encuentra en la configuración de extensiones de tu navegador, y luego reintenta."
+  },
+  "s3_err_bad_settings": {
+    "message": "Rellena el bucket y las dos claves, y revisa el punto de enlace: una dirección como s3.example.com, o vacío para Amazon S3."
+  },
+  "provider_webdav_hint": {
+    "message": "Cualquier servidor WebDAV"
+  },
+  "onb_feature_encryption": {
+    "message": "Cifrado de extremo a extremo opcional, que se configura en un paso posterior."
+  },
+  "opt_drive_unavailable_short": {
+    "message": "No disponible en este navegador"
+  },
+  "onb_done_backend": {
+    "message": "El almacenamiento se conectó correctamente"
+  },
+  "onb_done_autosync": {
+    "message": "La sincronización se realiza automáticamente en segundo plano"
+  },
+  "onb_done_adjust": {
+    "message": "Puedes cambiar la configuración en cualquier momento"
+  },
+  "webdav_err_http": {
+    "message": "Kesonode no se conecta a un servidor WebDAV por http://, porque tu nombre de usuario y tu contraseña se enviarían sin cifrar en cada solicitud. Usa una dirección https://. http:// solo funciona con un servidor en este equipo (localhost)."
+  },
+  "opt_unsaved_changes": {
+    "message": "Hay cambios sin guardar en esta sección o en otra. Al guardar se aplican todos."
+  },
+  "opt_test_connection": {
+    "message": "Probar la conexión"
+  },
+  "opt_restore_pinned_label": {
+    "message": "Restaurar pestañas fijadas"
+  },
+  "opt_restore_pinned_desc": {
+    "message": "Las pestañas fijadas suelen ser propias de cada dispositivo, como el correo o el calendario, así que al restaurar se omiten. Con esto activado, también se abren y siguen fijadas."
+  },
+  "opt_paused_label": {
+    "message": "Sincronización en pausa"
+  },
+  "opt_paused_desc": {
+    "message": "Pausada desde la ventana emergente. «Sincronizar al haber cambios» y «Sincronización automática» esperan hasta que la reanudes. «Sincronizar ahora» sigue funcionando."
+  },
+  "opt_send_menu_label": {
+    "message": "«Enviar a un dispositivo» en el menú contextual"
+  },
+  "opt_send_menu_desc": {
+    "message": "Muestra «Enviar a un dispositivo» al hacer clic derecho en una página o un enlace. El botón del avión de papel de la ventana emergente funciona en ambos casos."
+  },
+  "popup_send_done": {
+    "message": "Enviada a $DEVICE$. Se abrirá allí en su próxima sincronización.",
+    "placeholders": {
+      "device": {
+        "content": "$1",
+        "example": "Laptop"
+      }
+    }
+  },
+  "popup_send_later": {
+    "message": "No se pudo acceder a tu almacenamiento, así que la pestaña se enviará con la próxima sincronización."
+  },
+  "send_menu_title": {
+    "message": "Enviar a un dispositivo"
+  },
+  "popup_send_label": {
+    "message": "Enviar esta pestaña"
   }
 }

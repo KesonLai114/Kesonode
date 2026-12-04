@@ -153,6 +153,8 @@ export type RootLike = {
   title?: string;
   folderType?: string;
   syncing?: boolean;
+  /** Vivaldi marks its Trash root `trash: true`. */
+  trash?: boolean;
   rootKind?: RootKind;
 };
 
@@ -290,6 +292,57 @@ export function matchLocalRootEx(
   // guess entirely (see 4a above), so the result can't hinge on root enumeration order.
   if (kind) return { id: defaultOtherRootId(localRoots), confident: false };
   return { id: candidates[index]?.id ?? defaultOtherRootId(localRoots), confident: false };
+}
+
+// ─── The browser's own roots (Opera, Vivaldi) ───────────────────────────────
+// Opera and Vivaldi keep more than bookmarks under the tree. Both have a Trash root, and a
+// bookmark a person deletes there is MOVED into it rather than removed. Opera also keeps its
+// Speed Dials and Pinboards as roots. Vivaldi flags its Trash with `trash: true`; Opera's
+// roots say nothing, so both an id and its place among the untyped roots must agree before a
+// root is hidden — a renumbered or reordered Opera then hides nothing rather than hiding a
+// root that holds the person's bookmarks.
+const OPERA_OWN_ROOTS: ReadonlyArray<{ id: string; slot: number }> = [
+  { id: "7", slot: 0 }, // Pinboard
+  { id: "6", slot: 1 }, // Speed Dials
+  { id: "9", slot: 2 }, // Trash
+  { id: "8", slot: 4 }, // Unsynchronized Pinboard
+];
+
+/** Where a remove() was seen to put a bookmark: root id and place among untyped roots. */
+export interface TrashMark {
+  id: string;
+  slot: number;
+}
+
+/** Does this browser flag one of its roots as a Trash? */
+export function hasFlaggedRoot(roots: RootLike[]): boolean {
+  return roots.some((r) => r.trash === true && !r.folderType);
+}
+
+function untypedRoots(roots: RootLike[]): RootLike[] {
+  return roots.filter((r) => !r.folderType);
+}
+
+/** The mark for `rootId` as the tree stands now, or null when it is not an untyped root. */
+export function trashMarkOf(roots: RootLike[], rootId: string): TrashMark | null {
+  const slot = untypedRoots(roots).findIndex((r) => r.id === rootId);
+  return slot < 0 ? null : { id: rootId, slot };
+}
+
+/** The roots the browser keeps for itself; nothing in them is ever synced or matched. */
+export function browserOwnRootIds(
+  roots: RootLike[],
+  { opera, trash }: { opera: boolean; trash?: TrashMark | null },
+): Set<string> {
+  const own = new Set<string>();
+  for (const r of roots) if (r.trash === true && !r.folderType) own.add(r.id);
+  if (!opera) return own;
+  const untyped = untypedRoots(roots);
+  for (const { id, slot } of OPERA_OWN_ROOTS) {
+    if (untyped[slot]?.id === id) own.add(id);
+  }
+  if (trash && untyped[trash.slot]?.id === trash.id) own.add(trash.id);
+  return own;
 }
 
 /** Convenience wrapper returning just the resolved local root id (guess included). */

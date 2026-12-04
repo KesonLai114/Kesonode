@@ -325,8 +325,21 @@ export function resetCapabilityCache(): void {
  */
 export type TabGroupSupport = "none" | "membership" | "full";
 
+/**
+ * Keep away from the `tabGroups` namespace entirely on Android. Yandex Browser 26.11 for
+ * Android grants the permission but has no schema behind it; the first READ of the property
+ * is a fatal native check, so even `typeof chrome.tabGroups` crashes the process. The
+ * platform is the only safe check. Membership survives through `tabs.group`; only names
+ * and colours are lost. No permission needs revoking — an existing grant is never read.
+ */
+async function tabGroupsOffLimits(): Promise<boolean> {
+  return isAndroid();
+}
+
 export async function tabGroupSupport(): Promise<TabGroupSupport> {
   if (!apiPresent("tabs", "group")) return "none";
+  // Before the namespace is touched: touching it is what crashes.
+  if (await tabGroupsOffLimits()) return "membership";
   if (apiPresent("tabGroups", "get") && (await hasPermission({ permissions: ["tabGroups"] }))) {
     return "full";
   }
@@ -350,6 +363,8 @@ let tabGroupsAskableCache: boolean | undefined;
 export async function tabGroupsAskable(): Promise<boolean> {
   if (tabGroupsAskableCache !== undefined) return tabGroupsAskableCache;
   if (!apiPresent("tabs", "group")) return (tabGroupsAskableCache = false);
+  // Never ask for a permission this browser grants but cannot safely use.
+  if (await tabGroupsOffLimits()) return (tabGroupsAskableCache = false);
   try {
     await browser.permissions.contains({ permissions: ["tabGroups"] });
     tabGroupsAskableCache = true;

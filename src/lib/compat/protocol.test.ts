@@ -16,6 +16,9 @@ import {
   deviceFilePattern,
   snapshotFileName,
   snapshotTimestamp,
+  sentFileName,
+  sentListPrefixes,
+  sentDeviceIdFromName,
   assertSupportedPacketVersion,
 } from "./protocol";
 
@@ -112,6 +115,32 @@ describe("isolated mode: double-read, single-write", () => {
     setCompatMode("isolated");
     setCompatMode("something-else" as "upstream");
     expect(getCompatMode()).toBe("upstream");
+  });
+});
+
+describe("sent-tabs files follow the same namespace rules", () => {
+  it("writes konode_sent_<id>.json in upstream mode, so a Konode peer can read it", () => {
+    expect(sentFileName("dev-1")).toBe("konode_sent_dev-1.json");
+    expect(sentListPrefixes()).toEqual(["konode_sent_"]);
+    expect(sentDeviceIdFromName("konode_sent_dev-1.json")).toBe("dev-1");
+    expect(sentDeviceIdFromName("kesonode_sent_dev-1.json")).toBeNull();
+    // A packet is not a sent-tabs file: the device id must not be read out of one.
+    expect(sentDeviceIdFromName("konode_bookmarks_dev-1.json")).toBeNull();
+  });
+
+  it("isolated writes its own namespace but still reads upstream sends", () => {
+    setCompatMode("isolated");
+    expect(sentFileName("dev-1")).toBe("kesonode_sent_dev-1.json");
+    expect(sentListPrefixes()).toEqual(["kesonode_sent_", "konode_sent_"]);
+    expect(sentDeviceIdFromName("konode_sent_dev-2.json")).toBe("dev-2");
+    expect(sentDeviceIdFromName("kesonode_sent_dev-3.json")).toBe("dev-3");
+  });
+
+  it("standalone reads only its own, so the two groups never exchange tabs", () => {
+    setCompatMode("standalone");
+    expect(sentFileName("dev-1")).toBe("kesonode_sent_dev-1.json");
+    expect(sentListPrefixes()).toEqual(["kesonode_sent_"]);
+    expect(sentDeviceIdFromName("konode_sent_dev-2.json")).toBeNull();
   });
 });
 

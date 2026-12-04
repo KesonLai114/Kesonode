@@ -2895,5 +2895,200 @@
   },
   "opt_direction_reask": {
     "message": "Synchronisierungsrichtung erneut wählen"
+  },
+  "popup_pause": {
+    "message": "Automatische Synchronisierung pausieren"
+  },
+  "popup_resume": {
+    "message": "Fortsetzen"
+  },
+  "popup_paused_hint": {
+    "message": "Die automatische Synchronisierung ist pausiert. Bis du sie fortsetzt, synchronisiert nur „Jetzt synchronisieren“."
+  },
+  "popup_status_paused": {
+    "message": "Pausiert"
+  },
+  "provider_gdrive_hint": {
+    "message": "Google-Konto"
+  },
+  "provider_dropbox_desc": {
+    "message": "Synchronisiert in einen eigenen Ordner in deiner Dropbox. Kesonode sieht dort nichts anderes, und das Zugriffstoken wird nur auf diesem Gerät gespeichert."
+  },
+  "provider_dropbox_hint": {
+    "message": "Dropbox-Konto"
+  },
+  "opt_dropbox_unavailable": {
+    "message": "Die Dropbox-Anmeldung ist in diesem Browser nicht verfügbar. Wähle eine andere Option."
+  },
+  "onb_sign_in_dropbox": {
+    "message": "Mit Dropbox anmelden"
+  },
+  "opt_dropbox_folder_hint": {
+    "message": "Kesonode legt seine Dateien in $FOLDER$ in deiner Dropbox ab und kann außerhalb dieses Ordners nichts öffnen.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Apps/Konode"
+      }
+    }
+  },
+  "dropbox_err_perms": {
+    "message": "Kesonode braucht die Berechtigung, Dropbox zu erreichen. Erlaube sie, wenn der Browser fragt, und versuche es dann erneut."
+  },
+  "dropbox_err_perms_no_prompt": {
+    "message": "Dieser Browser kann keine Berechtigungsdialoge anzeigen, daher konnte Kesonode nicht um Zugriff auf Dropbox bitten. Erteile ihn auf der Berechtigungsseite von Kesonode in den Erweiterungseinstellungen deines Browsers und versuche es dann erneut."
+  },
+  "provider_nextcloud_hint": {
+    "message": "Eigener Server"
+  },
+  "provider_pcloud_hint": {
+    "message": "Region EU oder US"
+  },
+  "provider_koofr_hint": {
+    "message": "Koofr-Konto"
+  },
+  "provider_fastmail_hint": {
+    "message": "Fastmail-Konto"
+  },
+  "provider_jianguoyun_hint": {
+    "message": "Nutstore-Konto"
+  },
+  "provider_github_hint": {
+    "message": "Privates Repository"
+  },
+  "provider_gitea_desc": {
+    "message": "Deine Sync-Daten liegen in einem privaten Repository auf deinem eigenen Gitea- oder Forgejo-Server, auf das Kesonode mit einem Zugriffstoken zugreift."
+  },
+  "provider_gitea_hint": {
+    "message": "Eigener Git-Server"
+  },
+  "provider_gitea_note": {
+    "message": "Erstelle den Token auf deinem Server unter Einstellungen → Anwendungen und setze die Berechtigung repository auf Lesen und Schreiben. Erlaube Kesonode danach den Zugriff auf deinen Server, wenn der Browser fragt."
+  },
+  "opt_gitea_token_label": {
+    "message": "Zugriffstoken"
+  },
+  "gitea_token_link": {
+    "message": "Zugriffstoken auf deinem Server erstellen →"
+  },
+  "gitea_err_http": {
+    "message": "Kesonode verbindet sich nicht über http:// mit einem Gitea- oder Forgejo-Server, weil dein Zugriffstoken sonst bei jeder Anfrage unverschlüsselt übertragen würde. Verwende eine https://-Adresse. http:// funktioniert nur für einen Server auf diesem Computer (localhost)."
+  },
+  "gitea_err_perms": {
+    "message": "Kesonode braucht die Berechtigung, deinen Gitea- oder Forgejo-Server zu erreichen. Erlaube sie, wenn der Browser fragt, und versuche es dann erneut."
+  },
+  "gitea_err_perms_no_prompt": {
+    "message": "Dieser Browser kann keine Berechtigungsdialoge anzeigen, daher konnte Kesonode nicht um Zugriff auf deinen Gitea- oder Forgejo-Server bitten. Erteile ihn auf der Berechtigungsseite von Kesonode in den Erweiterungseinstellungen deines Browsers und versuche es dann erneut."
+  },
+  "gitea_err_bad_url": {
+    "message": "Gib die Adresse deines Servers ein, zum Beispiel git.example.com."
+  },
+  "provider_s3_label": {
+    "message": "S3-kompatibel"
+  },
+  "provider_s3_desc": {
+    "message": "Deine Sync-Daten liegen in einem Bucket bei Amazon S3 oder einem anderen S3-kompatiblen Dienst, etwa MinIO, RustFS, Cloudflare R2, Backblaze B2 oder Wasabi. Kesonode greift mit einem Zugriffsschlüssel darauf zu."
+  },
+  "provider_s3_hint": {
+    "message": "MinIO, R2, B2, Wasabi"
+  },
+  "provider_s3_note": {
+    "message": "Lege den Bucket zuerst an, Kesonode erstellt keinen. Gib dem Zugriffsschlüssel die Berechtigung, darin Objekte aufzulisten, zu lesen, zu schreiben und zu löschen, und lass Endpunkt für Amazon S3 leer. Erlaube Kesonode danach den Zugriff auf deinen Server, wenn der Browser fragt."
+  },
+  "opt_s3_endpoint_label": {
+    "message": "Endpunkt"
+  },
+  "opt_s3_bucket_label": {
+    "message": "Bucket"
+  },
+  "opt_s3_access_key_label": {
+    "message": "Zugriffsschlüssel-ID"
+  },
+  "opt_s3_secret_label": {
+    "message": "Geheimer Zugriffsschlüssel"
+  },
+  "opt_s3_prefix_label": {
+    "message": "Pfadpräfix"
+  },
+  "opt_s3_path_style_label": {
+    "message": "Adressierung im Pfadstil"
+  },
+  "opt_s3_path_style_desc": {
+    "message": "Erreicht den Bucket unter server/bucket statt bucket.server. Selbst gehostete Server wie MinIO und RustFS brauchen das eingeschaltet, Amazon S3 ausgeschaltet."
+  },
+  "s3_err_http": {
+    "message": "Kesonode verbindet sich nicht über http:// mit einem S3-Server, weil deine Sync-Daten und deine signierten Anfragen sonst unverschlüsselt übertragen würden. Verwende eine https://-Adresse. http:// funktioniert nur für einen Server auf diesem Computer (localhost)."
+  },
+  "s3_err_perms": {
+    "message": "Kesonode braucht die Berechtigung, deinen S3-Server zu erreichen. Erlaube sie, wenn der Browser fragt, und versuche es dann erneut."
+  },
+  "s3_err_perms_no_prompt": {
+    "message": "Dieser Browser kann keine Berechtigungsdialoge anzeigen, daher konnte Kesonode nicht um Zugriff auf deinen S3-Server bitten. Erteile ihn auf der Berechtigungsseite von Kesonode in den Erweiterungseinstellungen deines Browsers und versuche es dann erneut."
+  },
+  "s3_err_bad_settings": {
+    "message": "Fülle den Bucket und beide Schlüssel aus und prüfe den Endpunkt: eine Adresse wie s3.example.com, oder leer für Amazon S3."
+  },
+  "provider_webdav_hint": {
+    "message": "Beliebiger WebDAV-Server"
+  },
+  "onb_feature_encryption": {
+    "message": "Optionale Ende-zu-Ende-Verschlüsselung, einzurichten in einem späteren Schritt."
+  },
+  "opt_drive_unavailable_short": {
+    "message": "In diesem Browser nicht verfügbar"
+  },
+  "onb_done_backend": {
+    "message": "Speicher erfolgreich verbunden"
+  },
+  "onb_done_autosync": {
+    "message": "Die Synchronisierung läuft automatisch im Hintergrund"
+  },
+  "onb_done_adjust": {
+    "message": "Du kannst die Einstellungen jederzeit ändern"
+  },
+  "webdav_err_http": {
+    "message": "Kesonode verbindet sich nicht über http:// mit einem WebDAV-Server, weil dein Benutzername und dein Passwort sonst bei jeder Anfrage unverschlüsselt übertragen würden. Verwende eine https://-Adresse. http:// funktioniert nur für einen Server auf diesem Computer (localhost)."
+  },
+  "opt_unsaved_changes": {
+    "message": "Ungespeicherte Änderungen in diesem oder einem anderen Bereich. Beim Speichern werden alle übernommen."
+  },
+  "opt_test_connection": {
+    "message": "Verbindung testen"
+  },
+  "opt_restore_pinned_label": {
+    "message": "Angeheftete Tabs wiederherstellen"
+  },
+  "opt_restore_pinned_desc": {
+    "message": "Angeheftete Tabs gehören oft zu einem bestimmten Gerät, etwa E-Mail oder Kalender, deshalb lässt die Wiederherstellung sie aus. Ist dies an, öffnen sie sich ebenfalls und bleiben angeheftet."
+  },
+  "opt_paused_label": {
+    "message": "Synchronisierung pausiert"
+  },
+  "opt_paused_desc": {
+    "message": "Im Popup pausiert. „Bei Änderung synchronisieren“ und „Automatische Synchronisierung“ warten, bis du fortsetzt. „Jetzt synchronisieren“ funktioniert weiterhin."
+  },
+  "opt_send_menu_label": {
+    "message": "„An Gerät senden“ im Kontextmenü"
+  },
+  "opt_send_menu_desc": {
+    "message": "Zeigt „An Gerät senden“, wenn du mit der rechten Maustaste auf eine Seite oder einen Link klickst. Der Papierflieger-Button im Popup funktioniert in jedem Fall."
+  },
+  "popup_send_done": {
+    "message": "An $DEVICE$ gesendet. Er öffnet sich dort bei der nächsten Synchronisierung.",
+    "placeholders": {
+      "device": {
+        "content": "$1",
+        "example": "Laptop"
+      }
+    }
+  },
+  "popup_send_later": {
+    "message": "Dein Speicher war nicht erreichbar, daher geht der Tab mit der nächsten Synchronisierung raus."
+  },
+  "send_menu_title": {
+    "message": "An Gerät senden"
+  },
+  "popup_send_label": {
+    "message": "Diesen Tab senden"
   }
 }

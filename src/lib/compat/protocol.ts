@@ -155,6 +155,37 @@ export function isPeerFileName(name: string, dataType: DataType): boolean {
   return peerDeviceIdFromName(name, dataType) !== null;
 }
 
+// ─── Send to device (#92) ──────────────────────────────────────────────────
+// A sent-tabs file is per-device data like a packet, so it follows the same namespace
+// rules: `upstream` writes `konode_sent_<id>.json` (an upstream device reads it),
+// `isolated` writes `kesonode_sent_…` while still reading both, and `standalone` reads
+// only its own. Upstream builds never look for a `kesonode_` file, which is exactly the
+// separation `isolated`/`standalone` exist for.
+
+/** The marker between the namespace prefix and the device id. */
+export const SENT_FILE_MARKER = "sent_";
+
+export function sentFileName(deviceId: string): string {
+  return `${writePrefix()}${SENT_FILE_MARKER}${deviceId}.json`;
+}
+
+/** Prefixes to hand to IBackend.listFiles() so every readable sent-tabs file is listed. */
+export function sentListPrefixes(): string[] {
+  return readPrefixes().map((p) => `${p}${SENT_FILE_MARKER}`);
+}
+
+/** Device id from a `…_sent_<id>.json` name in any readable namespace, or null. */
+export function sentDeviceIdFromName(name: string): string | null {
+  for (const prefix of readPrefixes()) {
+    const head = `${prefix}${SENT_FILE_MARKER}`;
+    if (name.startsWith(head) && name.endsWith(".json")) {
+      const id = name.slice(head.length, -".json".length);
+      if (id) return id;
+    }
+  }
+  return null;
+}
+
 /** Matches per-device files (not snapshots) in every readable namespace. */
 export function deviceFilePattern(): RegExp {
   const alts = readPrefixes()

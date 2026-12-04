@@ -1,6 +1,6 @@
 import type {
   SyncBookmark, Tombstone, MoveRecord, FolderMoveRecord, TitleRecord, FolderRenameRecord,
-  FolderDeleteRecord, AppearedRecord, KeptShellRecord, CreatedRecord, BookmarkPayload, ConflictStrategy,
+  FolderDeleteRecord, AppearedRecord, KeptShellRecord, CreatedRecord, MergeDateRecord, BookmarkPayload, ConflictStrategy,
   BookmarkExclusion, BlockedBookmark, BookmarkOrderMode, MoveStormSpan, MoveStormState,
   OrderContestParent, OrderContestState, OrderTransition,
 } from "@/lib/types";
@@ -14,14 +14,14 @@ import {
   getFolderRenames, updateFolderRenames,
   updateFolderDeletes,
   getAppeared, updateAppeared, getKeptShells, updateKeptShells,
-  getCreated, updateCreated, getPeerRemovals, updatePeerRemovals, getBookmarkExclusions, getBookmarkOrderMode,
+  getCreated, updateCreated, getMergeDates, updateMergeDates, getTrashMark, setTrashMark, getPeerRemovals, updatePeerRemovals, getBookmarkExclusions, getBookmarkOrderMode,
   defaultMoveStormState, updateMoveStormState, setMoveStormState,
   getOrderContestState, updateOrderContestState,
 } from "@/lib/utils/storage";
 import { serverNow } from "@/lib/utils/server-clock";
 import {
-  asRootKind, defaultOtherRootId, findLocalRootByKind, matchLocalRoot, matchLocalRootEx,
-  rootKindOf,
+  asRootKind, browserOwnRootIds, defaultOtherRootId, findLocalRootByKind, hasFlaggedRoot, matchLocalRoot,
+  matchLocalRootEx, rootKindOf, trashMarkOf,
 } from "@/lib/utils/bookmark-roots";
 import { canonicalUrlKey, isSafeBookmarkUrl } from "@/lib/utils/url";
 import {
@@ -29,6 +29,7 @@ import {
   rootKey, type Partition,
 } from "@/lib/utils/bookmark-exclusions";
 import { browser } from "@/lib/utils/ext";
+import { isOpera } from "@/lib/utils/browser-identity";
 import { assertDataTypeApi, eventPresent } from "@/lib/utils/capabilities";
 import {
   noteSelfMove, noteSelfRemoval, noteSelfTitleWrite,
@@ -41,6 +42,7 @@ import {
 type BookmarkNode = chrome.bookmarks.BookmarkTreeNode & {
   folderType?: string;
   syncing?: boolean;
+  trash?: boolean;
 };
 
 // ─── Read ─────────────────────────────────────────────────────────────────
@@ -63,17 +65,82 @@ interface LocalExclusions {
   roots: BookmarkNode[];
 }
 
-/** This device's tree, split into what syncs and what it keeps to itself (#54). */
+/** This device's tree, split into what syncs and what it keeps to itself (#54). Opera and
+ *  Vivaldi keep a Trash (and Opera Speed Dials/Pinboards) in the tree; those are set aside
+ *  as well, because a delete there arrives as a move, not a removal. */
 async function localExclusions(rules?: BookmarkExclusion[]): Promise<LocalExclusions> {
-  const [raw, stored] = await Promise.all([
+  const opera = isOpera();
+  const [raw, stored, trash] = await Promise.all([
     browser.bookmarks.getTree(),
     rules ? Promise.resolve(rules) : getBookmarkExclusions(),
+    opera ? getTrashMark() : Promise.resolve(null),
   ]);
+  const roots: BookmarkNode[] = raw[0]?.children ?? [];
+  const own = browserOwnRootIds(roots, { opera, trash });
+  const full = raw.map((node) => mapNode(node, 0));
+  const part = partitionExcluded(full, stored, { byId: true });
   return {
     rules: stored,
-    part: partitionExcluded(raw.map((node) => mapNode(node, 0)), stored, { byId: true }),
-    roots: raw[0]?.children ?? [],
+    part: own.size ? setAsideOwnRoots(full, part, own) : part,
+    roots: own.size ? roots.filter((r) => !own.has(r.id)) : roots,
   };
+}
+
+/** Empty the browser's own roots in the published tree. They stay as empty shells so a
+ *  receiver on an older build still matches roots by position. */
+function setAsideOwnRoots(
+  full: SyncBookmark[], part: Partition<SyncBookmark>, own: Set<string>,
+): Partition<SyncBookmark> {
+  const excludedIds = new Set(part.excludedIds);
+  const collect = (n: SyncBookmark): void => {
+    excludedIds.add(n.id);
+    n.children?.forEach(collect);
+  };
+  for (const root of full[0]?.children ?? []) if (own.has(root.id)) collect(root);
+  const tree = part.tree.map((virtual) => (virtual.children
+    ? { ...virtual, children: virtual.children.map((r) => (own.has(r.id) ? { ...r, children: [] } : r)) }
+    : virtual));
+  return { ...part, tree, excludedIds };
+}
+
+/** The roots a peer may match or write into — never a browser's Trash or Speed Dials. */
+async function syncRoots(roots: BookmarkNode[]): Promise<BookmarkNode[]> {
+  const opera = isOpera();
+  const own = browserOwnRootIds(roots, { opera, trash: opera ? await getTrashMark() : null });
+  return own.size ? roots.filter((r) => !own.has(r.id)) : roots;
+}
+
+/** Learn where this browser's remove() put a bookmark: Opera leaves it in its Trash, and
+ *  that root is the one signal about it that does not depend on numbering. */
+async function noteTrash(id: string, roots: BookmarkNode[]): Promise<void> {
+  if (!isOpera()) return;
+  try {
+    const rootIds = new Set(roots.map((r) => r.id));
+    let currentId: string | undefined = id;
+    for (let hops = 0; hops < 64 && currentId; hops++) {
+      const [node]: BookmarkNode[] = await browser.bookmarks.get(currentId);
+      if (!node?.parentId) return;
+      if (rootIds.has(node.parentId)) {
+        const mark = trashMarkOf(roots, node.parentId);
+        const held = await getTrashMark();
+        if (mark && (held?.id !== mark.id || held.slot !== mark.slot)) {
+          await setTrashMark(mark);
+          logger.info("Bookmarks", "This browser keeps removed bookmarks in a trash folder; it is left out of the sync");
+        }
+        return;
+      }
+      currentId = node.parentId;
+    }
+  } catch { /* removed for real */ }
+}
+
+/** Vivaldi's Trash is flagged. Asked once per worker: no tree read on every bookmark event. */
+let flaggedRootsHere: Promise<boolean> | null = null;
+function hasFlaggedRootHere(): Promise<boolean> {
+  flaggedRootsHere ??= browser.bookmarks.getTree()
+    .then((raw) => hasFlaggedRoot(raw[0]?.children ?? []))
+    .catch(() => false);
+  return flaggedRootsHere;
 }
 
 /**
@@ -741,6 +808,50 @@ function withAppearance(tree: SyncBookmark[], appeared: Map<string, number>): Sy
     if (n.url) {
       const at = appeared.get(canonicalUrlKey(n.url));
       return at !== undefined && at > n.dateAdded ? { ...n, dateAdded: at } : n;
+    }
+    return n.children ? { ...n, children: n.children.map(walk) } : n;
+  };
+  return tree.map(walk);
+}
+
+// ─── Merge dates (the peer's date for a bookmark a merge created) ───────────
+
+/** Records still worth holding: newest per id, younger than the tombstone TTL, and only
+ *  while the bookmark is still here under the URL the merge created it with. */
+export function gcMergeDates(list: MergeDateRecord[], tree?: SyncBookmark[]): MergeDateRecord[] {
+  const cutoff = Date.now() - TOMBSTONE_TTL_MS;
+  const here = tree
+    ? new Map(flattenNodes(tree).filter((n) => n.url).map((n) => [n.id, canonicalUrlKey(n.url as string)]))
+    : undefined;
+  const byId = new Map<string, MergeDateRecord>();
+  for (const r of list) {
+    if (r.at < cutoff) continue;
+    if (here && here.get(r.id) !== canonicalUrlKey(r.url)) continue;
+    const held = byId.get(r.id);
+    if (!held || r.at > held.at) byId.set(r.id, r);
+  }
+  return [...byId.values()];
+}
+
+function toMergeDateMap(list: MergeDateRecord[], tree: SyncBookmark[]): Map<string, number> {
+  return new Map(gcMergeDates(list, tree).map((r) => [r.id, r.dateAdded]));
+}
+
+/** When the bookmark counts as added: the peer's date for a merge-made copy, else the
+ *  browser's own stamp. */
+function addedAt(n: SyncBookmark, mergeDates: Map<string, number>): number {
+  const own = n.dateAdded ?? 0;
+  const peer = mergeDates.get(n.id);
+  return peer !== undefined && peer < own ? peer : own;
+}
+
+/** Publish the peer's date, not the moment this browser copied the bookmark. */
+function withMergeDates(tree: SyncBookmark[], mergeDates: Map<string, number>): SyncBookmark[] {
+  if (!mergeDates.size) return tree;
+  const walk = (n: SyncBookmark): SyncBookmark => {
+    if (n.url) {
+      const at = addedAt(n, mergeDates);
+      return at !== n.dateAdded ? { ...n, dateAdded: at } : n;
     }
     return n.children ? { ...n, children: n.children.map(walk) } : n;
   };
@@ -1480,6 +1591,13 @@ export async function exportBookmarkPayload(options: ExportBookmarkOptions = {})
     const url = forms.get(canonicalUrlKey(r.url));
     return url ? { ...r, url } : r;
   };
+  // A copy a merge made carries the PEER's date, or a deletion just before the copy
+  // would look older than it and the bookmark would come back.
+  const heldMergeDates = await getMergeDates();
+  if (gcMergeDates(heldMergeDates, tree).length !== heldMergeDates.length) {
+    await updateMergeDates((current) => gcMergeDates(current, tree));
+  }
+  const mergeDates = toMergeDateMap(heldMergeDates, tree);
   const asPeerMark = <T extends { holds?: string }>(r: T): T => {
     const url = r.holds ? forms.get(r.holds) : undefined;
     return url ? { ...r, holds: canonicalUrlKey(url) } : r;
@@ -1487,7 +1605,7 @@ export async function exportBookmarkPayload(options: ExportBookmarkOptions = {})
   // Don't sync empty folders — a folder carries no tombstone, so leaving empty
   // folders in the payload is what made a deleted folder resurrect from a peer.
   return {
-    tree: inPeerForm(withAppearance(pruneEmptyFolders(tree), toAppearedMap(gcedAppeared)), forms),
+    tree: inPeerForm(withAppearance(withMergeDates(pruneEmptyFolders(tree), mergeDates), toAppearedMap(gcedAppeared)), forms),
     tombstones: publishableTombstones(gced, tree, forms), moves: publishMoves.map(asPeer),
     folderMoves: publishFolderMoves.map(asPeerMark), titles: gcedTitles.map(asPeer), folderRenames: gcedRenames.map(asPeerMark),
     folderDeletes: publishableFolderDeletes(gcedFolderDeletes, tree),
@@ -1905,7 +2023,7 @@ async function clearAndImport(tree: SyncBookmark[], excluded: Set<string> = new 
   // "1"/"2"/"3"; Firefox uses "toolbar_____"/"unfiled_____"/…) — bookmark-roots.ts
   // maps between them by kind, so nothing here hardcodes Chrome ids.
   const localTree = await browser.bookmarks.getTree();
-  const localRoots = localTree[0]?.children ?? [];
+  const localRoots = await syncRoots(localTree[0]?.children ?? []);
 
   // Clear all children from each local root folder, except what this device keeps to itself
   // (#54) and the folders on the way to it, which stay standing for the restore to fill.
@@ -2042,22 +2160,29 @@ async function mergeBookmarks(
   // "Is this a root?" is a question about the TREE: on a renumbered profile (Edge 142,
   // crbug 456225717) a root's id matches no table, and a folder the user named "Favorites
   // bar" matches the title table, so neither id nor title can answer it.
-  const localRoots = (await browser.bookmarks.getTree())[0]?.children ?? [];
-  const localRootIds = new Set(localRoots.map((r) => r.id));
+  // Opera's Trash and Speed Dials and Vivaldi's Trash are the browsers' own: keep their ids
+  // for "is this a root?", but never match a peer's tree to them.
+  const allRoots = (await browser.bookmarks.getTree())[0]?.children ?? [];
+  const localRootIds = new Set(allRoots.map((r) => r.id));
+  const localRoots = await syncRoots(allRoots);
 
   // Index local URL bookmarks (ids + when each canonical URL last appeared here). That is
   // the newest dateAdded, or later if an import kept an older date than the moment the
   // bookmark actually arrived (#27): a restore from a browser backup is the user's newest
   // intent however old the dates it brings back.
-  const localFlat = flattenNodes(await exportBookmarks()).filter((n) => n.url);
+  // A bookmark an earlier merge made counts from the peer's date, not the moment of the
+  // copy: a copy made from a file read just before a deletion must not outrank it.
+  const localTree = await exportBookmarks();
+  const localFlat = flattenNodes(localTree).filter((n) => n.url);
   const appeared = toAppearedMap(await getAppeared());
+  const mergeDates = toMergeDateMap(await getMergeDates(), localTree);
   const localByUrl = new Map<string, { ids: string[]; dateAdded: number }>();
   for (const n of localFlat) {
     if (!n.url) continue;
     const key = canonicalUrlKey(n.url);
     const e = localByUrl.get(key) ?? { ids: [], dateAdded: appeared.get(key) ?? 0 };
     e.ids.push(n.id);
-    e.dateAdded = Math.max(e.dateAdded, n.dateAdded ?? 0);
+    e.dateAdded = Math.max(e.dateAdded, addedAt(n, mergeDates));
     localByUrl.set(key, e);
   }
 
@@ -2079,6 +2204,8 @@ async function mergeBookmarks(
   const mergeStart = Date.now();
   const created = toCreatedMap(await getCreated());
   let createdDirty = false;
+  /** The peer's date for each bookmark this merge creates (MergeDateRecord). */
+  const newMergeDates: MergeDateRecord[] = [];
   /** The key of the copy this browser keeps in place of the peer's `key`, if it differs. */
   const keptKey = (key: string): string | undefined => {
     const kept = created.get(key)?.kept;
@@ -2228,6 +2355,8 @@ async function mergeBookmarks(
       try {
         noteSelfRemoval(id);
         await browser.bookmarks.remove(id);
+        // Opera keeps what it was asked to remove in its Trash; learn that root once.
+        if (!removed) await noteTrash(id, allRoots);
         removed++;
         removedKeys.add(keyOfId.get(id) as string);
         const parent = parentOf.get(id);
@@ -2271,6 +2400,11 @@ async function mergeBookmarks(
     });
   };
   indexLocal(await exportBookmarks());
+  // `placement` is read once, before the walk, so after a move it still names the old
+  // folder. A peer holding one address in two folders reaches the same local bookmark twice;
+  // the second visit used old coordinates and either moved it inside its new folder with an
+  // index meant for the old one, or carried it back every sync. The peer's FIRST place wins.
+  const placedIds = new Set<string>();
   const suppressedByDeletion = (url: string): boolean => {
     // A deletion of the copy the browser keeps in the bookmark's place counts as well (#41):
     // that copy is the one the user sees and deletes here, and the peer's form must not
@@ -2423,7 +2557,8 @@ async function mergeBookmarks(
         // Already local → relocate to the peer's folder/position if its placement
         // wins AND we could confidently map the peer's root. Without confidence a
         // "move" would displace the bookmark into the default root — skip it.
-        if (shouldMove(node.url) && rootConfident) {
+        if (shouldMove(node.url) && rootConfident && !placedIds.has(loc.id)) {
+          placedIds.add(loc.id);
           try {
             const targetId = await ensureParent();
             // A reorder INSIDE a folder this device has stepped out of is left alone (see
@@ -2565,10 +2700,14 @@ async function mergeBookmarks(
         // A retry of a create that vanished once keeps its "one more and stop" mark.
         // Without this the fresh record would look like a first create and grant another
         // retry on every sync — one bookmark becoming thousands again (#41).
+        const madeAt = Date.now();
         created.set(urlKey, madeUrl
-          ? { url: node.url, at: Date.now(), kept: madeUrl }
-          : retried ? { url: node.url, at: Date.now(), kept: null } : { url: node.url, at: Date.now() });
+          ? { url: node.url, at: madeAt, kept: madeUrl }
+          : retried ? { url: node.url, at: madeAt, kept: null } : { url: node.url, at: madeAt });
         createdDirty = true;
+        if (made?.id && node.dateAdded > 0 && node.dateAdded < madeAt) {
+          newMergeDates.push({ id: made.id, url: made.url ?? node.url, dateAdded: node.dateAdded, at: madeAt });
+        }
       } catch (err) {
         logger.error(`Bookmark merge add: ${node.title}`, err);
       }
@@ -2906,6 +3045,7 @@ async function mergeBookmarks(
     }
   }
   if (createdDirty) await updateCreated(() => [...created.values()]);
+  if (newMergeDates.length) await updateMergeDates((current) => gcMergeDates([...current, ...newMergeDates]));
 
   // The most informative line about what a sync actually DID to the tree, so it belongs
   // in the user's Activity log — but only when it changed something. Every idle cycle
@@ -3291,7 +3431,7 @@ export async function restoreBookmarks(snapshot: SyncBookmark[]): Promise<number
     const tombs = await getTombstones();
     await setTombstones(tombs.filter((t) => !snapUrls.has(canonicalUrlKey(t.url))));
 
-    const localRoots = (await browser.bookmarks.getTree())[0]?.children ?? [];
+    const localRoots = await syncRoots((await browser.bookmarks.getTree())[0]?.children ?? []);
     const otherId = defaultOtherRootId(localRoots);
     if (!otherId) return 0;
 
@@ -3428,9 +3568,13 @@ export type BookmarkChangeCallback = () => void;
 let excludedCache: { sig: string; rules: BookmarkExclusion[]; ids: Set<string> } | null = null;
 
 async function excludedNow(): Promise<typeof excludedCache> {
-  const rules = await getBookmarkExclusions();
-  if (!rules.length) return (excludedCache = null);
-  const sig = JSON.stringify(rules);
+  const opera = isOpera();
+  const [rules, trash] = await Promise.all([
+    getBookmarkExclusions(),
+    opera ? getTrashMark() : Promise.resolve(null),
+  ]);
+  if (!rules.length && !opera && !(await hasFlaggedRootHere())) return (excludedCache = null);
+  const sig = JSON.stringify({ rules, trash });
   if (excludedCache?.sig !== sig) {
     excludedCache = { sig, rules, ids: (await localExclusions(rules)).part.excludedIds };
   }
@@ -3440,6 +3584,7 @@ async function excludedNow(): Promise<typeof excludedCache> {
 /** Test seam: forget the set, so one test's tree cannot answer for the next one's. */
 export function resetExclusionCache(): void {
   excludedCache = null;
+  flaggedRootsHere = null;
 }
 
 /** A local folder's path the way the exclusion rules spell it (rootKey first), or null. */
@@ -3471,6 +3616,14 @@ async function excludedUnder(
   return !!path && excludedByOwnRule(node, path, ex.rules);
 }
 
+/** Node `id` as the last synced snapshot holds it, subtree and all. Used when a browser's
+ *  Trash is emptied before the move into it was handled: the node is gone from the tree, but
+ *  the last published snapshot still knows what went. */
+async function cachedNode(id: string): Promise<BookmarkNode | undefined> {
+  const cache = await getBookmarkCache<SyncBookmark[]>();
+  return cache ? (flattenNodes(cache).find((n) => n.id === id) as BookmarkNode | undefined) : undefined;
+}
+
 /** Every node in a subtree, as it stands now. */
 async function subtreeNodes(id: string): Promise<BookmarkNode[]> {
   try {
@@ -3486,7 +3639,8 @@ async function subtreeNodes(id: string): Promise<BookmarkNode[]> {
  * next merge would put it straight back here as a second copy outside the excluded one.
  */
 async function recordLeftSync(id: string, oldParentId: string): Promise<void> {
-  const [node] = await browser.bookmarks.getSubTree(id).catch(() => [] as BookmarkNode[]);
+  const [live] = await browser.bookmarks.getSubTree(id).catch(() => [] as BookmarkNode[]);
+  const node = live ?? await cachedNode(id);
   if (!node) return;
   await recordRemovedTombstones(node);
   await recordRemovedFolder(oldParentId, node);
@@ -3690,19 +3844,23 @@ export function registerBookmarkListeners(onChange: BookmarkChangeCallback): voi
       const ex = await exclusionsForEdit();
       if (ex) {
         const [node] = await browser.bookmarks.get(id).catch(() => [] as BookmarkNode[]);
-        if (node) {
-          const was = await excludedUnder(ex, moveInfo.oldParentId, node);
-          const now = await excludedUnder(ex, moveInfo.parentId, node);
-          if (was && now) return; // reshuffled inside: nothing syncs
-          // In or out, the set no longer describes the tree.
-          if (was !== now) excludedCache = null;
-          if (now) {
-            swallow(recordLeftSync(id, moveInfo.oldParentId));
-            onChange();
-            return;
-          }
-          if (was) swallow(recordJoinedSync(id));
+        // A node that is gone already is judged by its parents alone: a Trash emptied before
+        // the event that moved something into it was handled.
+        const was = node
+          ? await excludedUnder(ex, moveInfo.oldParentId, node)
+          : ex.ids.has(moveInfo.oldParentId);
+        const now = node
+          ? await excludedUnder(ex, moveInfo.parentId, node)
+          : ex.ids.has(moveInfo.parentId);
+        if (was && now) return; // reshuffled inside: nothing syncs
+        // In or out, the set no longer describes the tree.
+        if (was !== now) excludedCache = null;
+        if (now) {
+          swallow(recordLeftSync(id, moveInfo.oldParentId));
+          onChange();
+          return;
         }
+        if (was) swallow(recordJoinedSync(id));
       }
       // Record the move (per URL, timestamped) so the new placement propagates.
       swallow(recordMove(id));

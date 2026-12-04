@@ -2895,5 +2895,200 @@
   },
   "opt_direction_reask": {
     "message": "Irány újraválasztása"
+  },
+  "popup_pause": {
+    "message": "Automatikus szinkron szüneteltetése"
+  },
+  "popup_resume": {
+    "message": "Folytatás"
+  },
+  "popup_paused_hint": {
+    "message": "Az automatikus szinkron szünetel. Amíg nem folytatod, csak a Szinkronizálás most gomb szinkronizál."
+  },
+  "popup_status_paused": {
+    "message": "Szüneteltetve"
+  },
+  "provider_gdrive_hint": {
+    "message": "Google-fiók"
+  },
+  "provider_dropbox_desc": {
+    "message": "Szinkronizálás egy saját mappába a Dropboxodon. A Kesonode semmi mást nem lát ott, a hozzáférési token pedig csak ezen az eszközön tárolódik."
+  },
+  "provider_dropbox_hint": {
+    "message": "Dropbox-fiók"
+  },
+  "opt_dropbox_unavailable": {
+    "message": "A Dropbox-bejelentkezés ebben a böngészőben nem működik. Válassz másik lehetőséget."
+  },
+  "onb_sign_in_dropbox": {
+    "message": "Bejelentkezés Dropbox-fiókkal"
+  },
+  "opt_dropbox_folder_hint": {
+    "message": "A Kesonode a fájljait a Dropboxod $FOLDER$ mappájába teszi, és azon kívül semmit sem tud megnyitni.",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "Apps/Konode"
+      }
+    }
+  },
+  "dropbox_err_perms": {
+    "message": "A Kesonode-nak engedély kell a Dropbox eléréséhez. Engedélyezd, amikor a böngésző rákérdez, majd próbáld újra."
+  },
+  "dropbox_err_perms_no_prompt": {
+    "message": "Ez a böngésző nem tud engedélykérő ablakot megjeleníteni, ezért a Kesonode nem tudott hozzáférést kérni a Dropboxhoz. Engedélyezd a hozzáférést a Kesonode bővítménybeállításainál a böngésződben, majd próbáld meg újra."
+  },
+  "provider_nextcloud_hint": {
+    "message": "Saját szerver"
+  },
+  "provider_pcloud_hint": {
+    "message": "EU-s vagy USA-beli régió"
+  },
+  "provider_koofr_hint": {
+    "message": "Koofr-fiók"
+  },
+  "provider_fastmail_hint": {
+    "message": "Fastmail-fiók"
+  },
+  "provider_jianguoyun_hint": {
+    "message": "Nutstore-fiók"
+  },
+  "provider_github_hint": {
+    "message": "Privát GitHub-repó"
+  },
+  "provider_gitea_desc": {
+    "message": "A szinkronizált adatok a saját Gitea- vagy Forgejo-szervered egy privát repójában tárolódnak, amelyhez hozzáférési tokennel fér hozzá a Kesonode."
+  },
+  "provider_gitea_hint": {
+    "message": "Saját Git-szerver"
+  },
+  "provider_gitea_note": {
+    "message": "A tokent a szervereden a Beállítások → Alkalmazások oldalon hozd létre, a repository jogosultságot Read and Write értékre állítva. Utána engedélyezd, hogy a Kesonode elérje a szerveredet, amikor a böngésző rákérdez."
+  },
+  "opt_gitea_token_label": {
+    "message": "Hozzáférési token"
+  },
+  "gitea_token_link": {
+    "message": "Hozzáférési token létrehozása a szervereden →"
+  },
+  "gitea_err_http": {
+    "message": "A Kesonode nem kapcsolódik Gitea- vagy Forgejo-szerverhez http:// címen, mert a hozzáférési tokened minden kéréssel titkosítatlanul utazna. Használj https:// címet. A http:// csak ezen a gépen futó szerverhez (localhost) működik."
+  },
+  "gitea_err_perms": {
+    "message": "A Kesonode-nak engedély kell a Gitea- vagy Forgejo-szervered eléréséhez. Engedélyezd, amikor a böngésző rákérdez, majd próbáld újra."
+  },
+  "gitea_err_perms_no_prompt": {
+    "message": "Ez a böngésző nem tud engedélykérő ablakot megjeleníteni, ezért a Kesonode nem tudott hozzáférést kérni a Gitea- vagy Forgejo-szerveredhez. Engedélyezd a hozzáférést a Kesonode bővítménybeállításainál a böngésződben, majd próbáld meg újra."
+  },
+  "gitea_err_bad_url": {
+    "message": "Add meg a szervered címét, például: git.example.com."
+  },
+  "provider_s3_label": {
+    "message": "S3-kompatibilis"
+  },
+  "provider_s3_desc": {
+    "message": "A szinkronizált adatok egy bucketben tárolódnak az Amazon S3-on vagy más S3-kompatibilis szolgáltatásnál, például a MinIO, a RustFS, a Cloudflare R2, a Backblaze B2 vagy a Wasabi esetében. A Kesonode hozzáférési kulccsal éri el."
+  },
+  "provider_s3_hint": {
+    "message": "MinIO, R2, B2, Wasabi"
+  },
+  "provider_s3_note": {
+    "message": "Előbb hozd létre a bucketet, mert a Kesonode nem hoz létre. Adj a hozzáférési kulcsnak jogot arra, hogy benne objektumokat listázzon, olvasson, írjon és töröljön, Amazon S3 esetén pedig hagyd üresen a Végpont mezőt. Utána engedélyezd, hogy a Kesonode elérje a szerveredet, amikor a böngésző rákérdez."
+  },
+  "opt_s3_endpoint_label": {
+    "message": "Végpont"
+  },
+  "opt_s3_bucket_label": {
+    "message": "Bucket"
+  },
+  "opt_s3_access_key_label": {
+    "message": "Hozzáférési kulcs azonosítója"
+  },
+  "opt_s3_secret_label": {
+    "message": "Titkos hozzáférési kulcs"
+  },
+  "opt_s3_prefix_label": {
+    "message": "Útvonal-előtag"
+  },
+  "opt_s3_path_style_label": {
+    "message": "Útvonal-alapú címzés"
+  },
+  "opt_s3_path_style_desc": {
+    "message": "A bucketet a szerver/bucket címen éri el a bucket.szerver helyett. A saját üzemeltetésű szervereknél, például a MinIO-nál és a RustFS-nél bekapcsolva kell lennie, az Amazon S3-nál kikapcsolva."
+  },
+  "s3_err_http": {
+    "message": "A Kesonode nem kapcsolódik S3-szerverhez http:// címen, mert a szinkronizált adataid és az aláírt kéréseid titkosítatlanul utaznának. Használj https:// címet. A http:// csak ezen a gépen futó szerverhez (localhost) működik."
+  },
+  "s3_err_perms": {
+    "message": "A Kesonode-nak engedély kell az S3-szervered eléréséhez. Engedélyezd, amikor a böngésző rákérdez, majd próbáld újra."
+  },
+  "s3_err_perms_no_prompt": {
+    "message": "Ez a böngésző nem tud engedélykérő ablakot megjeleníteni, ezért a Kesonode nem tudott hozzáférést kérni az S3-szerveredhez. Engedélyezd a hozzáférést a Kesonode bővítménybeállításainál a böngésződben, majd próbáld meg újra."
+  },
+  "s3_err_bad_settings": {
+    "message": "Töltsd ki a bucketet és mindkét kulcsot, és ellenőrizd a végpontot: egy cím, például s3.example.com, vagy Amazon S3 esetén üres."
+  },
+  "provider_webdav_hint": {
+    "message": "Bármilyen WebDAV szerver"
+  },
+  "onb_feature_encryption": {
+    "message": "Választható végpontok közötti titkosítás, egy későbbi lépésben állíthatod be."
+  },
+  "opt_drive_unavailable_short": {
+    "message": "Ebben a böngészőben nem érhető el"
+  },
+  "onb_done_backend": {
+    "message": "A tárhely sikeresen csatlakoztatva"
+  },
+  "onb_done_autosync": {
+    "message": "A szinkronizálás automatikusan fut a háttérben"
+  },
+  "onb_done_adjust": {
+    "message": "A beállításokat bármikor módosíthatod"
+  },
+  "webdav_err_http": {
+    "message": "A Kesonode nem kapcsolódik WebDAV-szerverhez http:// címen, mert a felhasználóneved és a jelszavad minden kéréssel titkosítatlanul utazna. Használj https:// címet. A http:// csak ezen a gépen futó szerverhez (localhost) működik."
+  },
+  "opt_unsaved_changes": {
+    "message": "Nem mentett változások ezen vagy egy másik fülön. A mentés mindegyiket alkalmazza."
+  },
+  "opt_test_connection": {
+    "message": "Kapcsolat tesztelése"
+  },
+  "opt_restore_pinned_label": {
+    "message": "Rögzített lapok visszaállítása"
+  },
+  "opt_restore_pinned_desc": {
+    "message": "A rögzített lapok gyakran egy adott eszközhöz tartoznak, például a levelezés vagy a naptár, ezért a visszaállítás kihagyja őket. Ha ez be van kapcsolva, ezek is megnyílnak, rögzítve."
+  },
+  "opt_paused_label": {
+    "message": "A szinkronizálás szünetel"
+  },
+  "opt_paused_desc": {
+    "message": "A felugró ablakban szüneteltetted. A Szinkronizálás változáskor és az Automatikus szinkronizálás addig vár, amíg nem folytatod. A Szinkronizálás most továbbra is működik."
+  },
+  "opt_send_menu_label": {
+    "message": "Küldés eszközre a jobb gombos menüben"
+  },
+  "opt_send_menu_desc": {
+    "message": "Megjeleníti a Küldés eszközre pontot, ha jobb gombbal egy oldalra vagy linkre kattintasz. A felugró ablak papírrepülő gombja mindkét esetben működik."
+  },
+  "popup_send_done": {
+    "message": "Elküldve ide: $DEVICE$. Ott a következő szinkronnál nyílik meg.",
+    "placeholders": {
+      "device": {
+        "content": "$1",
+        "example": "Laptop"
+      }
+    }
+  },
+  "popup_send_later": {
+    "message": "A tárhely nem érhető el, ezért a lap a következő szinkronnal megy el."
+  },
+  "send_menu_title": {
+    "message": "Küldés eszközre"
+  },
+  "popup_send_label": {
+    "message": "Lap küldése"
   }
 }

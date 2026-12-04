@@ -22,7 +22,7 @@
 import { logger } from "@/lib/utils/logger";
 import { KEYS } from "@/lib/utils/storage";
 import { browser } from "@/lib/utils/ext";
-import { HttpError } from "@/lib/utils/retry";
+import { HttpError, timedFetch } from "@/lib/utils/retry";
 
 const CLIENT_ID = "754300898931-2gejbfi1k9ul3lct0n09ke128gtv4j8l.apps.googleusercontent.com";
 const CLIENT_SECRET = import.meta.env.VITE_GOOGLE_CLIENT_SECRET ?? "";
@@ -73,6 +73,17 @@ const DRIVE_UNSUPPORTED_MSG =
 const DRIVE_WINDOW_CLOSED_MSG =
   "The Google sign-in window closed before the sign-in came back to Kesonode. Try again, or " +
   "use GitHub or WebDAV, which need no Google sign-in.";
+
+/** Closed before Google's page could possibly load: the browser may refuse extension
+ *  sign-in altogether (Yandex for Android 26.11). A quick deliberate cancel ends the same
+ *  way, so say both rather than blaming the user or asking them to retry forever. */
+const DRIVE_CLOSED_AT_ONCE_MSG =
+  "The Google sign-in window closed at once, before Google's page could load. If you didn't " +
+  "close it, this browser doesn't let extensions sign in to Google: use GitHub or WebDAV, " +
+  "which need no Google sign-in.";
+
+/** Under this, a cancel-shaped rejection is the browser's, not a person's. */
+export const SIGNIN_CLOSED_AT_ONCE_MS = 1500;
 
 /** The flow failed some other way. The browser's own words go to the log, not the screen. */
 const DRIVE_SIGNIN_FAILED_MSG =
@@ -205,7 +216,7 @@ async function exchange(params: Record<string, string>): Promise<TokenResponse> 
   // builds inject it via VITE_GOOGLE_CLIENT_SECRET. A source build without the var
   // sends no secret (and would need its own public/desktop OAuth client to work).
   if (CLIENT_SECRET) body.set("client_secret", CLIENT_SECRET);
-  const res = await fetch(TOKEN_ENDPOINT, {
+  const res = await timedFetch(TOKEN_ENDPOINT, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
@@ -223,7 +234,7 @@ async function exchange(params: Record<string, string>): Promise<TokenResponse> 
 
 async function fetchUserInfo(accessToken: string): Promise<{ email: string; displayName: string }> {
   try {
-    const res = await fetch("https://www.googleapis.com/drive/v3/about?fields=user", {
+    const res = await timedFetch("https://www.googleapis.com/drive/v3/about?fields=user", {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!res.ok) return { email: "", displayName: "" };
@@ -278,6 +289,7 @@ export async function interactiveSignIn(): Promise<GDriveSession> {
   // The polyfill returns a promise that resolves to the redirect URL (and rejects
   // on cancel / error) on both Chromium and Firefox — no chrome.runtime.lastError.
   let responseUrl: string | undefined;
+  const started = Date.now();
   try {
     responseUrl = await browser.identity.launchWebAuthFlow({ url: authUrl, interactive: true });
   } catch (err) {
@@ -288,6 +300,11 @@ export async function interactiveSignIn(): Promise<GDriveSession> {
       throw new Error(DRIVE_UNSUPPORTED_MSG);
     }
     if (WINDOW_CLOSED_RE.test(msg)) {
+      const took = Date.now() - started;
+      if (took < SIGNIN_CLOSED_AT_ONCE_MS) {
+        logSignInEnd("closed at once", `${msg} (after ${took} ms)`);
+        throw new Error(DRIVE_CLOSED_AT_ONCE_MSG);
+      }
       logSignInEnd("window closed", msg);
       throw new Error(DRIVE_WINDOW_CLOSED_MSG);
     }

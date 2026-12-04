@@ -2,7 +2,7 @@
 // Handles: alarm-based polling, bookmark listeners, message routing
 
 import type { ExtensionMessage, ExtensionResponse, SyncState, SyncBookmark } from "@/lib/types";
-import { getSettings, getState, setState, saveSettings, clearStaleSyncLock, setBulkDeleteApproval, KEYS, exportSettingsBackup, importSettingsBackup, importSettingsRisks, syncCooldownRemaining, syncBackoffRemaining, getSyncReports, clearSyncReports, getAutosavedSessions } from "@/lib/utils/storage";
+import { getSettings, getState, setState, saveSettings, clearStaleSyncLock, setBulkDeleteApproval, KEYS, exportSettingsBackup, importSettingsBackup, importSettingsRisks, syncCooldownRemaining, syncBackoffRemaining, getSyncReports, clearSyncReports, getAutosavedSessions, sendContextMenuOn } from "@/lib/utils/storage";
 import { SyncEngine, explainSyncFailure } from "@/lib/sync/sync-engine";
 import { registerBookmarkListeners, recordExclusionRelease, exportBookmarkPayload } from "@/lib/handlers/bookmarks-handler";
 import { listAllBookmarks, listReadingList, addToReadingList, removeFromReadingList, READING_LIST_FOLDER } from "@/lib/handlers/reading-list-handler";
@@ -14,10 +14,11 @@ import { createBackend } from "@/lib/backends/abstract-backend";
 import { logger, setLoggerDebug } from "@/lib/utils/logger";
 import { BADGE_COLORS, BADGE_TEXT, STATE_UPDATE } from "@/lib/constants";
 import { browser } from "@/lib/utils/ext";
-import { ensureSyncAlarm, SYNC_ALARM, BOOKMARK_ALARM } from "@/lib/utils/alarms";
+import { ensureSyncAlarm, periodicSyncWanted, changeSyncWanted, SYNC_ALARM, BOOKMARK_ALARM } from "@/lib/utils/alarms";
 import { eventPresent, missingPermissionsFor, dataTypeAvailability } from "@/lib/utils/capabilities";
 import { clearExpiredDraft } from "@/lib/onboarding-draft";
 import { openConflictFromNotification } from "@/lib/sync/conflict-resolver";
+import { menusApi, refreshSendMenu, sendRequestFromMenu } from "@/lib/sent-tabs-browser";
 
 // ─── State ────────────────────────────────────────────────────────────────
 
@@ -85,16 +86,16 @@ async function init(): Promise<void> {
 
   // NOT forced: init() runs on every worker wake, and re-creating the alarm each time
   // reset its next fire and starved the periodic pull. See ensureSyncAlarm.
-  if (settings.auto_sync) {
+  if (periodicSyncWanted(settings)) {
     await ensureSyncAlarm(settings.sync_interval_seconds);
   } else {
-    // An alarm outlives the worker, and the setting can be turned off without the save
-    // that clears it reaching the browser (a failed clear, a settings blob written by an
-    // older build). Removing it here is what makes "automatic sync is off" true after a
-    // restart rather than merely "we stopped creating new ones".
+    // An alarm outlives the worker, and the setting can be turned off (or sync paused)
+    // without the save that clears it reaching the browser (a failed clear, a settings blob
+    // written by an older build). Removing it here is what makes "automatic sync is off"
+    // true after a restart rather than merely "we stopped creating new ones".
     await browser.alarms.clear(SYNC_ALARM);
   }
-  if (!settings.sync_on_change || !settings.enabled_types.includes("bookmarks")) {
+  if (!changeSyncWanted(settings)) {
     await updateBookmarkAlarm();
   }
 
@@ -150,7 +151,7 @@ function broadcastState(state: SyncState): void {
 function updateBookmarkAlarm(completedGeneration?: number): Promise<void> {
   const work = bookmarkAlarmWork.then(async () => {
     const settings = await getSettings();
-    if (!settings.sync_on_change || !settings.enabled_types.includes("bookmarks")) {
+    if (!changeSyncWanted(settings)) {
       if (bookmarkDebounce) clearTimeout(bookmarkDebounce);
       bookmarkDebounce = null;
       await browser.alarms.clear(BOOKMARK_ALARM);
@@ -189,7 +190,7 @@ async function syncChangedBookmarks(): Promise<void> {
     // Also upgrades a legacy one-shot alarm before doing anything that may fail.
     await updateBookmarkAlarm();
     const settings = await getSettings();
-    if (!settings.sync_on_change || !settings.enabled_types.includes("bookmarks")) return;
+    if (!changeSyncWanted(settings)) return;
     const generation = bookmarkGeneration;
     const before = await getState();
     if (before.first_sync_pending) {
@@ -374,7 +375,7 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
       // way to try again (and to resume automatic sync once a cycle gets through).
       const outcome = await syncEngine.sync(
         message.payload?.data_type ? [message.payload.data_type] : undefined,
-        { force: true }
+        { force: true, userAsked: true }
       );
       // Don't answer OK for a sync that never started. This used to be a blanket OK, so
       // a stranded lock made "Sync now" a no-op that reported success.
@@ -404,8 +405,21 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
       return { type: "OK" };
     }
 
-    case "GET_STATE": {
-      const state = await getState();
+    case "SEND_TAB": {
+      // Send to device (#92) from the popup's paper plane. A failed publish leaves the tab
+      // queued for the next sync, which the popup's "it goes with the next sync" message
+      // says; only having nothing to send is a real error here.
+      if (!syncEngine) return { type: "ERROR", payload: "Engine not initialized" };
+      const payload = message.payload as { to?: unknown; url?: unknown; title?: unknown } | undefined;
+      const url = typeof payload?.url === "string" ? payload.url : "";
+      if (payload?.to !== undefined && typeof payload.to === "string" && url) {
+        await syncEngine.sendTab(payload.to, url, typeof payload.title === "string" ? payload.title : undefined);
+        return { type: "OK" };
+      }
+      return { type: "ERROR", payload: "Nothing to send" };
+    }
+
+    case "GET_STATE": {      const state = await getState();
       return { type: "STATE", payload: state };
     }
 
@@ -466,14 +480,15 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
       // Reinit engine with new settings (awaited: an encryption/passphrase change
       // clears the upload checksums so the next sync re-uploads in the new form).
       await syncEngine?.updateSettings(updated);
-      if (!updated.sync_on_change || !updated.enabled_types.includes("bookmarks")) {
+      if (!changeSyncWanted(updated)) {
         await updateBookmarkAlarm();
       }
 
-      // Reconfigure alarm if interval changed
-      if ("sync_interval_seconds" in message.payload || "auto_sync" in message.payload) {
-        if (updated.auto_sync) {
-          // FORCED: a real interval change is the one case that must restart the timer.
+      // Reconfigure alarm if interval, auto-sync or the pause changed
+      if ("sync_interval_seconds" in message.payload || "auto_sync" in message.payload || "sync_paused" in message.payload) {
+        if (periodicSyncWanted(updated)) {
+          // FORCED: a real interval change (or a resume) is the one case that must
+          // restart the timer.
           await ensureSyncAlarm(updated.sync_interval_seconds, true);
         } else {
           await browser.alarms.clear(SYNC_ALARM);
@@ -513,10 +528,10 @@ async function handleMessage(message: ExtensionMessage): Promise<ExtensionRespon
       });
       setLoggerDebug(updated.debug_mode);
       await syncEngine?.updateSettings(updated);
-      if (!updated.sync_on_change || !updated.enabled_types.includes("bookmarks")) {
+      if (!changeSyncWanted(updated)) {
         await updateBookmarkAlarm();
       }
-      if (updated.auto_sync) {
+      if (periodicSyncWanted(updated)) {
         await ensureSyncAlarm(updated.sync_interval_seconds, true);
       } else {
         await browser.alarms.clear(SYNC_ALARM);
@@ -811,7 +826,7 @@ on("alarms", "onAlarm", () => browser.alarms.onAlarm.addListener(async (alarm) =
     // leftover alarm is exactly what init() above repairs. Without this check, "turn off
     // automatic sync" left a device still syncing once a minute until its next restart.
     const settings = await getSettings();
-    if (!settings.auto_sync) {
+    if (!periodicSyncWanted(settings)) {
       await browser.alarms.clear(SYNC_ALARM);
       return;
     }
@@ -876,6 +891,7 @@ on("runtime", "onInstalled", () => browser.runtime.onInstalled.addListener(async
     browser.tabs.create({ url: browser.runtime.getURL("onboarding.html") });
   }
   await ensureInit();
+  await refreshSendMenu();
   if (details.reason === "update") {
     // A self-upgrade: the extension has just replaced its own files. The page that
     // started it was closed by the restart, so open the settings page again — otherwise
@@ -914,7 +930,46 @@ on("runtime", "onInstalled", () => browser.runtime.onInstalled.addListener(async
 
 on("runtime", "onStartup", () => browser.runtime.onStartup.addListener(async () => {
   await ensureInit();
+  await refreshSendMenu();
 }));
+
+// ─── Send to device (#92) ─────────────────────────────────────────────────
+
+// The menu follows the targets the last exchange found, whichever context wrote them, and
+// the Settings switch that takes it out of the right-click menu. Settings are written on
+// every change of any field, so only a change of that one switch rebuilds.
+on("storage", "onChanged", () => browser.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  const targets = changes[KEYS.SEND_TARGETS];
+  const settings = changes[KEYS.SETTINGS];
+  const targetsChanged = !!targets
+    && JSON.stringify(targets.oldValue ?? []) !== JSON.stringify(targets.newValue ?? []);
+  const switchChanged = !!settings
+    && sendContextMenuOn(settings.oldValue) !== sendContextMenuOn(settings.newValue);
+  if (targetsChanged || switchChanged) void refreshSendMenu();
+}));
+
+{
+  const menus = menusApi();
+  if (menus?.onClicked) {
+    menus.onClicked.addListener((info, tab) => {
+      const req = sendRequestFromMenu(info, tab);
+      if (!req) return;
+      void (async () => {
+        await ensureInit();
+        if (!syncEngine) return;
+        try {
+          await syncEngine.sendTab(req.to, req.url, req.title);
+        } catch (e) {
+          // Queued all the same: it leaves with the next sync.
+          logger.warn("SentTabs", `Sending a tab now failed, it goes with the next sync: ${e instanceof Error ? e.message : e}`);
+        }
+      })();
+    });
+  } else {
+    logger.info("ServiceWorker", "This browser has no context menus, so Send to device is in the popup only");
+  }
+}
 
 // ─── Notifications ────────────────────────────────────────────────────────
 
